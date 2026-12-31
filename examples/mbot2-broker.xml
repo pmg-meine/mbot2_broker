@@ -1,0 +1,10 @@
+<service>
+  <id>mbot2-broker</id>
+  <name>mBot2 Broker</name>
+  <description>Room-local mBot2 WebSocket broker</description>
+  <executable>C:\ProgramData\mBot2\venv\Scripts\mbot2-broker.exe</executable>
+  <arguments>run --config "C:\ProgramData\mBot2\config.json"</arguments>
+  <workingdirectory>C:\ProgramData\mBot2</workingdirectory>
+  <stoptimeout>20 sec</stoptimeout>
+  <log mode="roll"/>
+</service>

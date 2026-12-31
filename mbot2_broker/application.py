@@ -1,0 +1,86 @@
+"""Framework entry point and process lifecycle."""
+
+import argparse
+import asyncio
+import logging
+import signal
+from pathlib import Path
+
+from simple_python_app.subcommand_application import SubcommandApplication
+
+from . import __version__
+from .broker import Broker
+from .config import RESOURCES, Config
+
+
+async def run_broker(config: Config) -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    try:
+        loop.add_signal_handler(signal.SIGTERM, stop.set)
+    except NotImplementedError:  # Windows console interrupt is handled by asyncio.run
+        pass
+    async with Broker(config).running():
+        await stop.wait()
+
+
+class Application(SubcommandApplication):
+    def __init__(self) -> None:
+        super().__init__(
+            application_name="mbot2-broker",
+            version=__version__,
+            shell_enabled=False,
+            logging_config_filepath=RESOURCES / "logging.yaml",
+            application_config_search_paths=[Path.cwd(), Path.home(), RESOURCES],
+            application_config_search_filenames=["mbot2-broker_config.json"],
+        )
+        self.add_custom_init_stage_one(self.select_config)
+        self.add_subcommand("config generate", "Print development JSON", "", self.generate)
+        for name, help_text in (
+            ("config validate", "Validate configuration and certificates"),
+            ("run", "Start listeners"),
+        ):
+            command = self.add_subcommand(name, help_text, "", self.execute)
+            command.parser.set_defaults(serve=name == "run")
+            command.parser.add_argument(
+                "-c", "--config", default=argparse.SUPPRESS, help="Path to JSON configuration"
+            )
+
+    def select_config(self) -> None:
+        assert self._args
+        if self._args.handler == self.generate:
+            self._args.config = RESOURCES / "development.json"
+        elif not self._args.config:
+            self._args.config = (
+                self.find_file(self.application_config_search_paths, self.application_config_search_filenames)
+                or RESOURCES / "development.json"
+            )
+
+    def generate(self, args: argparse.Namespace) -> int:
+        print((RESOURCES / "development.json").read_text(), end="")
+        return 0
+
+    def execute(self, args: argparse.Namespace) -> int:
+        try:
+            if self.application_config is None:
+                raise ValueError("Expected configuration object")
+            config = Config.parse(self.application_config)
+        except (ValueError, OSError) as exc:
+            self.logm.error("Invalid configuration: %s", exc)
+            return 2
+        if not args.serve:
+            print(f"Valid configuration ({self.application_config_filepath}, TLS mode {config.mode})")
+            return 0
+        logging.getLogger("mbot2_broker").setLevel(
+            "DEBUG" if args.verbose else "WARNING" if args.quiet else config.level
+        )
+        if config.mode == "development":
+            self.logm.warning(
+                "Development only. Both listeners are plaintext loopback. QR pairing requires WSS."
+            )
+        asyncio.run(run_broker(config))
+        return 0
+
+
+def main() -> int:
+    return Application().start()

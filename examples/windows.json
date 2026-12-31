@@ -1,0 +1,14 @@
+{
+  "endpoints": {
+    "browser": {"host": "127.0.0.1", "port": 8765, "allowed_origins": ["https://editor.school.example"]},
+    "bridge": {"host": "0.0.0.0", "port": 8766, "advertised_endpoint": "wss://room1.school.example:8766"}
+  },
+  "tls": {
+    "mode": "direct",
+    "browser_certificate": "C:/ProgramData/mBot2/browser.pem",
+    "browser_private_key": "C:/ProgramData/mBot2/browser.key",
+    "certificate": "C:/ProgramData/mBot2/bridge.pem",
+    "private_key": "C:/ProgramData/mBot2/bridge.key"
+  },
+  "sessions": {"max_sessions": 40, "idle_timeout_seconds": 3600, "reconnect_timeout_seconds": 60}
+}
