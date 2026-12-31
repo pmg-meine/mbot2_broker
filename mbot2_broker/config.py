@@ -1,11 +1,13 @@
 """Load typed settings from the framework's JSON configuration."""
 
+import asyncio
 import json
 import re
+import socket
 import ssl
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from ipaddress import IPv6Address, ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -13,32 +15,43 @@ from urllib.parse import urlsplit
 from cryptography import x509
 from jsonschema import Draft202012Validator
 
+from .protocol import SCHEMAS
+
 RESOURCES = Path(__file__).parent / "resources"
 SCHEMA = json.loads((RESOURCES / "application_config_schema.json").read_text())
-PAIRING = json.loads((RESOURCES.parent / "schemas/broker/pairing-v1.json").read_text())
+LAN = tuple(map(ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
+UNSUITABLE = tuple(map(ip_network, ("0.0.0.0/8", "240.0.0.0/4", "::/96")))
+
+
+def check_address(address: IPv4Address | IPv6Address, plaintext: bool) -> None:
+    if isinstance(address, IPv6Address):
+        if address.scope_id is not None:
+            raise ValueError("Scoped bridge addresses are forbidden")
+        address = address.ipv4_mapped or address
+    if (
+        address.is_loopback
+        or address.is_multicast
+        or address.is_link_local
+        or any(address in network for network in UNSUITABLE)
+    ):
+        raise ValueError("Bridge advertisement requires a reachable unicast address")
+    if plaintext and not any(address in network for network in LAN):
+        raise ValueError("Unencrypted bridge requires private IPv4 or unique local IPv6")
 
 
 def advertised_host(endpoint: str) -> str:
-    if not Draft202012Validator(PAIRING["properties"]["endpoint"]).is_valid(endpoint):
-        raise ValueError("Expected wss://host:port without a path")
-    host = urlsplit(endpoint).hostname
+    if not SCHEMAS["bridgeEndpoint"].is_valid(endpoint):
+        raise ValueError("Expected ws://host:port or wss://host:port without a path")
+    url = urlsplit(endpoint)
+    host = url.hostname
     assert host
     try:
         address = ip_address(host)
     except ValueError:
-        if len(host) > 253 or host.endswith(".localhost") or not host.split(".")[-1][0].isalpha():
+        if len(host) > 253 or not host.split(".")[-1][0].isalpha():
             raise ValueError("Invalid advertised hostname") from None
-        return host
-    if isinstance(address, IPv6Address) and address.ipv4_mapped:
-        address = address.ipv4_mapped
-    if (
-        address.is_loopback
-        or address.is_multicast
-        or address.is_unspecified
-        or address.is_link_local
-        or (address.version == 4 and (address.is_reserved or int(address) < (1 << 24)))
-    ):
-        raise ValueError("Bridge advertisement requires a reachable unicast address")
+    else:
+        check_address(address, url.scheme == "ws")
     return host
 
 
@@ -80,6 +93,10 @@ class Endpoint:
     ssl: ssl.SSLContext | None
 
     @property
+    def url(self) -> str:
+        return f"{'wss' if self.ssl else 'ws'}://{self.authority}"
+
+    @property
     def authority(self) -> str:
         host = f"[{self.host}]" if ":" in self.host else self.host
         return f"{host}:{self.port}"
@@ -104,29 +121,59 @@ class Config:
     queue_size: int = 16
     timeout_seconds: int = 10
 
+    async def check_advertisement(self) -> None:
+        """Recheck every DNS answer before issuing credentials, including renewals."""
+        url = urlsplit(self.advertised)
+        assert url.hostname
+        try:
+            ip_address(url.hostname)
+            return  # Literal already checked at configuration time.
+        except ValueError:
+            pass
+        try:
+            async with asyncio.timeout(self.timeout_seconds):
+                answers = await asyncio.get_running_loop().getaddrinfo(
+                    url.hostname, url.port, type=socket.SOCK_STREAM
+                )
+        except OSError:
+            raise ValueError("Cannot resolve advertised bridge host") from None
+        if not answers:
+            raise ValueError("No addresses for advertised bridge host")
+        for *_, address in answers:
+            if len(address) == 4 and address[3]:
+                raise ValueError("Scoped bridge addresses are forbidden")
+            check_address(ip_address(address[0]), url.scheme == "ws")
+
     @classmethod
     def parse(cls, data: dict[str, Any]) -> "Config":
         error = next(Draft202012Validator(SCHEMA).iter_errors(data), None)
         if error:
             raise ValueError(f"Invalid configuration at {error.json_path} ({error.validator})")
         browser, bridge = (data["endpoints"][key] for key in ("browser", "bridge"))
-        if not ip_address(browser["host"]).is_loopback:
-            raise ValueError("Browser must bind to loopback")
+        if browser["host"] not in ("127.0.0.1", "::1", "localhost"):
+            raise ValueError("Browser host must be 127.0.0.1, ::1 or localhost")
         for origin in browser["allowed_origins"]:
             validate_origin(origin)
         host = advertised_host(bridge["advertised_endpoint"])
         tls = data["tls"]
         mode = tls["mode"]
+        scheme = "ws" if mode == "disabled" else "wss"
+        if urlsplit(bridge["advertised_endpoint"]).scheme != scheme:
+            raise ValueError(f"{mode} mode requires an advertised {scheme}:// endpoint")
         if mode == "proxy" and ("certificate" in tls or "private_key" in tls):
             raise ValueError("Configure bridge keys on the TLS proxy")
-        if mode != "direct" and not ip_address(bridge["host"]).is_loopback:
+        if mode in ("development", "proxy") and not ip_address(bridge["host"]).is_loopback:
             raise ValueError("Plaintext bridge must bind to loopback")
+        if mode == "disabled":
+            interface = ip_address(bridge["host"])
+            if not (interface.is_loopback or interface.is_unspecified):
+                check_address(interface, plaintext=True)
         if browser["port"] == bridge["port"] and (
             bridge["host"] == browser["host"] or bridge["host"] in ("::", "0.0.0.0")
         ):
             raise ValueError("Listener addresses conflict")
         local = remote = None
-        if mode != "development":
+        if mode in ("direct", "proxy"):
             try:
                 local = certificate_context(
                     tls["browser_certificate"], tls["browser_private_key"], browser["host"]
@@ -136,7 +183,7 @@ class Config:
             except KeyError as exc:
                 raise ValueError(f"Missing TLS setting {exc}") from None
         elif len(tls) != 1:
-            raise ValueError("Development mode cannot use TLS keys")
+            raise ValueError(f"{mode} mode cannot use TLS keys")
         options = {
             k: int(v) for group in ("pairing", "sessions", "limits") for k, v in data.get(group, {}).items()
         }

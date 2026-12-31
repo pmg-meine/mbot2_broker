@@ -32,7 +32,7 @@
     "tls": {
       "type": "object", "additionalProperties": false, "required": ["mode"],
       "properties": {
-        "mode": {"enum": ["direct", "proxy", "development"]},
+        "mode": {"enum": ["direct", "proxy", "development", "disabled"]},
         "certificate": {"$ref": "#/$defs/text"}, "private_key": {"$ref": "#/$defs/text"},
         "browser_certificate": {"$ref": "#/$defs/text"}, "browser_private_key": {"$ref": "#/$defs/text"}
       }

@@ -1,4 +1,4 @@
-"""Strict JSON-RPC profile. Resolve all 0.1.0 schema references offline."""
+"""Strict JSON-RPC profile. Resolve all 0.2.0 schema references offline."""
 
 import json
 import math
@@ -9,7 +9,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 BOOTSTRAP = 4096
 Message = dict[str, Any]
 ERRORS = {
@@ -17,7 +17,7 @@ ERRORS = {
     -32600: "Invalid request",
     -32601: "Unknown method",
     -32602: "Invalid parameters",
-    -32603: "Invalid peer response",
+    -32603: "Internal error",
     -32001: "Unsupported protocol version",
     -32002: "Unsupported capability",
     -32012: "Invalid pairing credential",
@@ -45,8 +45,10 @@ def _schemas() -> tuple[dict[str, Draft202012Validator], set[str], set[str]]:
     for doc in docs:
         uri = doc["$id"]
         for name in doc.get("$defs", {}):
-            if name.endswith((".params", ".result")):
+            if name in ("bridgeEndpoint", "browserEndpoint") or name.endswith((".params", ".result")):
                 validators[name] = Draft202012Validator({"$ref": f"{uri}#/$defs/{name}"}, registry=registry)
+        if uri.endswith("/pairing-v1.json"):
+            validators["pairing"] = Draft202012Validator(doc, registry=registry)
         if uri.endswith("/error.json"):
             validators["error"] = Draft202012Validator(doc, registry=registry)
         if uri.endswith("/message.json"):

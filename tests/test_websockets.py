@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import socket
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -21,8 +22,13 @@ def fixture(name):
     return json.loads((Path(__file__).parent / "fixtures" / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def settings(**overrides):
-    cfg = Config.parse(json.loads((RESOURCES / "development.json").read_text()))
+def settings(*, lan=False, **overrides):
+    data = json.loads((RESOURCES / "development.json").read_text())
+    if lan:
+        # Use the protocol's LAN advertisement with isolated loopback test sockets.
+        data["tls"]["mode"] = "disabled"
+        data["endpoints"]["bridge"]["advertised_endpoint"] = fixture("pairing-ws")["endpoint"]
+    cfg = Config.parse(data)
     return replace(cfg, browser=replace(cfg.browser, port=0), bridge=replace(cfg.bridge, port=0), **overrides)
 
 
@@ -85,10 +91,10 @@ async def hello(client, peer, rid="hello"):
     await forward(peer, client, dict(resp, id=rid))
 
 
-@pytest.mark.parametrize("name", ["pairing", "resume", "termination"])
+@pytest.mark.parametrize("name", ["pairing", "resume", "resume-ws", "termination"])
 async def test_shared_scenarios(name):
     """Replay the upstream trace, substituting only live credentials and clocks."""
-    broker = Broker(settings(lifetime_seconds=3600))
+    broker = Broker(settings(lan=name == "resume-ws", lifetime_seconds=3600))
     async with broker.running() as ports:
         sockets = {"client": await browser(ports[0]), "bridge": await bridge(ports[1])}
         replacements: dict[str, str] = {}
@@ -111,6 +117,9 @@ async def test_shared_scenarios(name):
                             if "pairing" not in a:
                                 continue
                             a, e = a[part], e[part]
+                            SCHEMAS["pairing"].validate(a)
+                            if name == "resume-ws":
+                                assert a["endpoint"] == e["endpoint"]
                         for key in ("sessionId", "pairingToken", "resumeToken", "endpoint", "expiresIn"):
                             if key in e:
                                 if key == "endpoint":
@@ -153,7 +162,7 @@ async def test_application_traces(name, caplog):
 
 
 async def test_isolation_and_slow_consumer(monkeypatch):
-    broker = Broker(settings(queue_size=4))
+    broker = Broker(settings(lan=True, queue_size=4))
     async with broker.running() as ports:
         pairs = await asyncio.gather(*(pair(ports) for _ in range(40)))
         assert len({p[2]["sessionId"] for p in pairs}) == 40
@@ -249,7 +258,7 @@ async def test_both_roles_resume_no_replay():
 
 
 async def test_handshake_permissions_and_limits():
-    async with Broker(settings(max_message_bytes=8192)).running() as ports:
+    async with Broker(settings(lan=True, max_message_bytes=8192)).running() as ports:
         for origin in (None, "null", "https://bad.example", "http://localhost:8001"):
             with pytest.raises(InvalidStatus):
                 await browser(ports[0], origin)
@@ -278,7 +287,7 @@ async def test_handshake_permissions_and_limits():
 
 
 async def test_join_race_renewal_expiry_and_limits():
-    broker = Broker(settings(failed_attempts_per_minute=3))
+    broker = Broker(settings(lan=True, failed_attempts_per_minute=3))
     async with broker.running() as ports:
         c = await browser(ports[0])
         info = await create(c)
@@ -322,7 +331,7 @@ async def test_correlation_and_expiration():
         assert not broker.sessions.active
 
 
-async def test_real_tls_and_san_validation(tmp_path):
+async def test_real_tls_and_san_validation(tmp_path, monkeypatch):
     import ssl
     from datetime import datetime, timedelta, timezone
     from ipaddress import ip_address
@@ -359,6 +368,8 @@ async def test_real_tls_and_san_validation(tmp_path):
         )
     )
     data = json.loads((RESOURCES / "development.json").read_text())
+    data["endpoints"]["bridge"]["advertised_endpoint"] = "wss://broker.local:8766"
+    mock_dns(monkeypatch, ["192.168.1.23"])
     data["tls"] = dict(
         mode="direct",
         certificate=str(pem),
@@ -374,10 +385,19 @@ async def test_real_tls_and_san_validation(tmp_path):
             f"wss://127.0.0.1:{bp}", origin=Origin(cfg.origins[0]), ssl=context, proxy=None
         ) as c:
             info = await create(c)
+            assert info["pairing"]["endpoint"] == "wss://broker.local:8766"
+            with pytest.raises(ssl.SSLCertVerificationError):
+                await connect(f"wss://wrong.local:{ip}", host="127.0.0.1", ssl=context, proxy=None)
             async with connect(f"wss://broker.local:{ip}", host="127.0.0.1", ssl=context, proxy=None) as b:
                 assert "result" in await join(b, info)
     data["endpoints"]["bridge"]["advertised_endpoint"] = "wss://wrong.local:8766"
     with pytest.raises(ValueError, match="SAN"):
+        Config.parse(data)
+    data["tls"] = dict(mode="proxy", browser_certificate=str(pem), browser_private_key=str(private))
+    cfg = Config.parse(data)
+    assert cfg.browser.ssl and cfg.bridge.ssl is None
+    data["endpoints"]["bridge"]["host"] = "0.0.0.0"
+    with pytest.raises(ValueError, match="loopback"):
         Config.parse(data)
 
 
@@ -444,3 +464,77 @@ async def test_listener_quota_and_unbound_timeout():
         assert second.close_code == 1013
         await asyncio.wait_for(first.wait_closed(), 3)
         assert not broker.sessions.active
+
+
+def mock_dns(monkeypatch, addresses):
+    loop = asyncio.get_running_loop()
+    resolve = loop.getaddrinfo
+
+    async def lookup(host, port, **kwargs):
+        if host not in ("broker.local", "room1.school.example", "broker.school.example"):
+            return await resolve(host, port, **kwargs)
+        return [
+            (socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))
+            for ip in addresses
+        ]
+
+    monkeypatch.setattr(loop, "getaddrinfo", lookup)
+
+
+@pytest.mark.parametrize("case", fixture("connections")[:7])
+async def test_shared_dns_policy(monkeypatch, case):
+    # The remaining upstream cases test the iPad's outbound peer and port checks.
+    mock_dns(monkeypatch, case["resolved"])
+    cfg = settings(lan=case["endpoint"].startswith("ws:"), advertised=case["endpoint"])
+    if case["allowed"]:
+        await cfg.check_advertisement()
+    else:
+        with pytest.raises(ValueError):
+            await cfg.check_advertisement()
+
+
+async def test_dns_rechecked_at_creation_and_renewal(monkeypatch, caplog):
+    answers = ["10.2.3.4"]
+    mock_dns(monkeypatch, answers)
+    endpoint = "ws://Broker.Local:8766"
+    broker = Broker(settings(lan=True, advertised=endpoint))
+    async with broker.running() as ports:
+        client = await browser(ports[0])
+        answers.append("8.8.8.8")
+        assert (await call(client, "bad", "session.create", versions=[VERSION]))["error"]["code"] == -32603
+        assert not broker.sessions.active
+        answers.pop()
+        binding = await create(client)
+        assert binding["pairing"]["endpoint"] == endpoint
+        answers.clear()
+        params = dict(sessionId=binding["sessionId"])
+        assert (await call(client, "badrenew", "session.pairing.renew", **params))["error"]["code"] == -32603
+        answers.append("fd00::4")
+        renewed = (await call(client, "renew", "session.pairing.renew", **params))["result"]["pairing"]
+        assert renewed["endpoint"] == endpoint
+        assert renewed["pairingToken"] != binding["pairing"]["pairingToken"]
+        assert "Unencrypted" in caplog.text
+        assert "browser=ws://127.0.0.1" in caplog.text and "bridge=ws://127.0.0.1" in caplog.text
+        for secret in (binding["resumeToken"], binding["pairing"]["pairingToken"], renewed["pairingToken"]):
+            assert secret not in caplog.text
+
+
+async def test_trusted_lan_toolbox_origin_and_host():
+    data = json.loads((RESOURCES / "trusted-lan.json").read_text())
+    cfg = Config.parse(data)
+    cfg = replace(
+        cfg, browser=replace(cfg.browser, port=0), bridge=replace(cfg.bridge, host="127.0.0.1", port=0)
+    )
+    origin = Origin("https://pmg-meine.github.io")
+    async with Broker(cfg).running() as (bp, ip):
+        with pytest.raises(InvalidStatus):
+            await browser(bp, origin + ".example")
+        with pytest.raises(InvalidStatus):
+            await connect(f"ws://localhost:{bp}", origin=origin, host="127.0.0.1", proxy=None)
+        async with browser(bp, origin) as client, bridge(ip) as peer:
+            binding = await create(client)
+            SCHEMAS["pairing"].validate(binding["pairing"])
+            assert binding["pairing"]["endpoint"] == cfg.advertised
+            assert "result" in await join(peer, binding)
+            assert (await receive(client))["params"]["state"] == "joined"
+            await hello(client, peer)

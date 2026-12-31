@@ -35,7 +35,15 @@ class Application(SubcommandApplication):
             application_config_search_filenames=["mbot2-broker_config.json"],
         )
         self.add_custom_init_stage_one(self.select_config)
-        self.add_subcommand("config generate", "Print development JSON", "", self.generate)
+        generate = self.add_subcommand(
+            "config generate", "Print a JSON configuration template", "", self.generate
+        )
+        generate.parser.add_argument(
+            "--tls-mode",
+            choices=("development", "disabled"),
+            default="development",
+            help="Loopback development (default) or unencrypted trusted LAN (disabled)",
+        )
         for name, help_text in (
             ("config validate", "Validate configuration and certificates"),
             ("run", "Start listeners"),
@@ -49,7 +57,8 @@ class Application(SubcommandApplication):
     def select_config(self) -> None:
         assert self._args
         if self._args.handler == self.generate:
-            self._args.config = RESOURCES / "development.json"
+            filename = "trusted-lan.json" if self._args.tls_mode == "disabled" else "development.json"
+            self._args.config = RESOURCES / filename
         elif not self._args.config:
             self._args.config = (
                 self.find_file(self.application_config_search_paths, self.application_config_search_filenames)
@@ -57,7 +66,7 @@ class Application(SubcommandApplication):
             )
 
     def generate(self, args: argparse.Namespace) -> int:
-        print((RESOURCES / "development.json").read_text(), end="")
+        print(Path(args.config).read_text(), end="")
         return 0
 
     def execute(self, args: argparse.Namespace) -> int:
@@ -65,6 +74,8 @@ class Application(SubcommandApplication):
             if self.application_config is None:
                 raise ValueError("Expected configuration object")
             config = Config.parse(self.application_config)
+            if not args.serve:
+                asyncio.run(config.check_advertisement())
         except (ValueError, OSError) as exc:
             self.logm.error("Invalid configuration: %s", exc)
             return 2
@@ -76,7 +87,7 @@ class Application(SubcommandApplication):
         )
         if config.mode == "development":
             self.logm.warning(
-                "Development only. Both listeners are plaintext loopback. QR pairing requires WSS."
+                "Development only. Both listeners are plaintext loopback. The pairing URL is a placeholder."
             )
         asyncio.run(run_broker(config))
         return 0

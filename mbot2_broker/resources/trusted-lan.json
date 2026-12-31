@@ -1,0 +1,7 @@
+{
+  "endpoints": {
+    "browser": {"host": "127.0.0.1", "port": 8765, "allowed_origins": ["https://pmg-meine.github.io"]},
+    "bridge": {"host": "192.168.1.23", "port": 8766, "advertised_endpoint": "ws://192.168.1.23:8766"}
+  },
+  "tls": {"mode": "disabled"}
+}

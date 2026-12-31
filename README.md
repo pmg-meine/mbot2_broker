@@ -7,7 +7,7 @@ The broker has no GUI, robot driver, interpreter, database, external account
 or telemetry. A private LAN is sufficient.
 
 [German classroom setup](docs/src/klassenraum.md) ·
-[Protocol 0.1.0](https://github.com/pmg-meine/mbot2_protocol/tree/b31f9470849d6ba2419c0f74a2c3c1d1d389ff62)
+[Protocol 0.2.0](https://github.com/pmg-meine/mbot2_protocol/tree/8738cdb45cce14477510eadcfdbdf77a1c240720)
 
 ## Install and try locally
 
@@ -31,28 +31,70 @@ Configuration errors and bind failures produce nonzero exit codes.
 uses `ws://127.0.0.1:8765` for a page served at `http://localhost:8000` and
 `ws://127.0.0.1:8766` for a simulated native peer without an Origin header.
 Both listeners stay on loopback. The advertised WSS address is a placeholder.
-Use direct TLS or a TLS proxy before scanning real codes. For a first check,
+Use one of the LAN modes below before scanning real codes. For a first check,
 send this single WebSocket text message from the permitted page.
 
 ~~~json
-{"jsonrpc":"2.0","id":"start","method":"session.create","params":{"versions":["0.1.0"]}}
+{"jsonrpc":"2.0","id":"start","method":"session.create","params":{"versions":["0.2.0"]}}
 ~~~
 
 Keep the response private. The [pairing trace](tests/fixtures/pairing.json)
 shows the subsequent requests with illustrative values.
+
+## Browser and iPad without certificates
+
+Use this option only on an **explicitly trusted LAN**. Both connections are
+**unencrypted**. Anyone who can intercept traffic can read or change pairing
+and resume tokens, student programs, console output and robot commands. On
+shared or untrusted networks use verified WSS on both links.
+
+1. Install the broker as above and stop any development instance. Generate
+   the [trusted LAN template](mbot2_broker/resources/trusted-lan.json).
+
+   ~~~sh
+   mbot2-broker config generate --tls-mode disabled > room.json
+   ~~~
+
+2. Replace both occurrences of `192.168.1.23` with this room server's
+   reserved LAN address. Each room uses its own file. The template sets
+   `tls.mode` to `disabled`, binds the bridge to `192.168.1.23:8766` and
+   advertises `ws://192.168.1.23:8766`. No proxy or certificate is needed.
+   For all interfaces explicitly set only `endpoints.bridge.host` to
+   `0.0.0.0` or `::`. Always advertise a specific reachable address.
+3. Restrict inbound TCP 8766 to the trusted iPad subnet. Keep TCP 8765 on
+   loopback. The template allows the Toolbox using
+   `"allowed_origins": ["https://pmg-meine.github.io"]`. This grants access to
+   **all projects sharing that Pages origin**, including scripts they load.
+   Use a dedicated origin if any of them are outside your control.
+4. Validate and start the broker. Check the unencrypted warning and the
+   browser, bridge and advertised addresses in the startup log.
+
+   ~~~sh
+   mbot2-broker config validate --config room.json
+   mbot2-broker run --config room.json
+   ~~~
+
+5. Connect the Toolbox to `ws://127.0.0.1:8765`, create a session and scan
+   its QR code with a protocol 0.2.0 bridge. Check the room address and
+   the unencrypted indicator. Verify browser local-network permissions
+   and HTTPS-to-loopback WS policy on each target platform. If the browser
+   blocks that connection, configure verified WSS.
+
+The default `config generate` and `run` without a configuration still use
+loopback development settings. They never enable a LAN listener automatically.
 
 ## Architecture
 
 ~~~mermaid
 flowchart LR
     subgraph Computer
-      A[Browser A] -->|loopback WSS| B
-      C[Browser B] -->|loopback WSS| B
+      A[Browser A] -->|loopback WS or WSS| B
+      C[Browser B] -->|loopback WS or WSS| B
       B[Browser listener] --> S[In-memory sessions]
       S --> D[Bridge listener]
     end
-    D <-->|LAN WSS| E[iPad A]
-    D <-->|LAN WSS| F[iPad B]
+    D <-->|LAN WS or WSS| E[iPad A]
+    D <-->|LAN WS or WSS| F[iPad B]
     E <-->|BLE| G[Robot A]
     F <-->|BLE| H[Robot B]
 ~~~
@@ -106,14 +148,15 @@ sequenceDiagram
    lifetime and grace in the binding. `session.getStatus` exposes slot
    presence to participants without disclosing credentials.
 3. After pairing, replacement or resume the client sends `bridge.hello`
-   offering only `0.1.0`. The broker forwards validated requests, matching
+   offering only `0.2.0`. The broker forwards validated requests, matching
    replies and bridge events unchanged in order. The bridge enforces robot
    ownership, operation state and user confirmation. Choose a fresh string
    RPC ID across all methods, including after reconnect.
 4. Transport loss clears pending routes, queued application traffic, hello
    and any unused pairing token. Each offline role owns its slot until
    grace expires. Resume on the same listener using that role's private
-   token. Save its rotated replacement. An unpaired returning browser must
+   token and the same scheme, host and port. A changed endpoint requires
+   fresh pairing. Save the rotated token. An unpaired returning browser must
    renew pairing. Query status and subscribe again after hello. Reconcile
    interrupted uploads by ID. The broker never replays requests.
 5. Bridge `session.leave` frees its slot and requires explicit renewal.
@@ -133,9 +176,9 @@ See the [configuration schema](mbot2_broker/resources/application_config_schema.
 
 | Setting | Default or requirement |
 | --- | --- |
-| `endpoints.browser` | Required loopback IP, port and exact `allowed_origins` list. Use `::1` for IPv6 and connect to `[::1]` |
+| `endpoints.browser` | Required `127.0.0.1`, `::1` or `localhost`, port and exact `allowed_origins` list |
 | `endpoints.bridge` | Required bind host, port and independent `advertised_endpoint` |
-| `tls.mode` | Required `direct`, `proxy` or isolated `development` |
+| `tls.mode` | Required `direct`, `proxy`, trusted LAN `disabled` or loopback `development` |
 | `pairing.token_lifetime_seconds` | 120, maximum 120 |
 | `pairing.failed_attempts_per_minute` | 120 failed joins and resumes across the broker, five per socket |
 | `sessions.max_sessions` | 40, creation capped at twice capacity per minute |
@@ -160,6 +203,7 @@ established sockets. Use network controls for handshake floods.
 
 | Environment | Start from | Operation |
 | --- | --- | --- |
+| Trusted home or classroom LAN | [trusted-lan.json](mbot2_broker/resources/trusted-lan.json) | Unencrypted WS on both links, explicit opt-in |
 | Windows terminal server | [windows.json](examples/windows.json) | One process per room server across all desktop sessions |
 | Arch Linux or another Linux host | [linux.json](examples/linux.json) | Run alongside the browsers, optionally under systemd |
 | Home PC or Mac | [home.json](examples/home.json) | Replace both example IPs with the PC's reserved LAN IP and run interactively |
@@ -169,18 +213,28 @@ established sockets. Use network controls for handshake floods.
 Allow inbound TCP 8766 only from the iPad subnet on the private network
 profile, or TCP 443 to the proxy instead. Keep TCP 8765 on loopback. No
 router port forwarding or public DNS is required. Check VLAN routing, Wi-Fi
-client isolation and local DNS from the actual iPad. Use an explicit
-`wss://host:port` with a dotted DNS name, IPv4 address or bracketed IPv6
-address. Paths, aliases for loopback, link-local and multicast addresses
-are rejected. Validation checks syntax and literal addresses. The iPad
-must verify the destination after resolution and obtain approval for
-unknown destinations.
+client isolation and local DNS from the actual iPad.
+
+**Advertisement.** Use `ws://host:port` in `disabled` mode and
+`wss://host:port` in `direct` and `proxy` modes. The isolated development
+template retains a WSS placeholder for simulated pairing. A TLS failure
+never triggers a downgrade. Use an explicit port, no path, and a dotted
+DNS name, canonical IPv4 address or bracketed IPv6 address. Wildcard,
+loopback, link-local and multicast destinations are forbidden. WS is
+restricted to `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `fc00::/7`.
+
+The broker checks every DNS answer at validation, startup, creation and
+renewal. Empty, mixed valid/invalid and failed results prevent issuance.
+If an older development file references an unresolved `broker.local`,
+regenerate the development template for offline testing. The browser
+renders the exact URL unchanged. The iPad must approve the destination
+and verify DNS answers and the connected peer on every connection.
 
 **Certificates.** Use a trusted internal CA or a trusted home CA. Install
 its public root on the computer and iPads through the appropriate device
 management or trust settings. Keep the CA key offline. In direct mode,
 `browser_certificate` and `browser_private_key` serve the browser. Include
-the configured loopback IP as an IP SAN. `certificate` and `private_key`
+the configured loopback IP as an IP SAN or `localhost` as a DNS SAN. `certificate` and `private_key`
 serve the bridge. Include the exact advertised DNS or IP SAN. Supply PEM
 chains leaf first and matching unencrypted PEM keys readable only by the
 service identity and administrators. The broker checks keys, leaf validity
@@ -189,7 +243,9 @@ mode the proxy holds the bridge certificate and forwards WebSocket upgrades
 to a loopback-only plaintext backend. Preserve Origin and disable payload
 tracing. Only use this mode where the host and local processes are trusted.
 
-**Browser security.** Allow only dedicated HTTPS origins, with non-default
+**Browser security.** Connect to the exact configured Host and port.
+`localhost` binds to IPv4 loopback and accepts the `localhost` authority.
+Use `[::1]` in URLs for the `::1` binding. Prefer dedicated HTTPS origins, with non-default
 ports when used and no path or trailing slash. Local HTTP development is
 limited to localhost and loopback. Every script hosted at a trusted origin
 can act as a browser client. A shared origin such as a multi-project Pages
@@ -272,8 +328,10 @@ resume both roles, and use 40 simultaneous same-IP sessions with colliding
 IDs and a deliberately stalled writer. Verify actual iPad trust, Wi-Fi,
 browser permissions, service startup and BLE behavior on target systems.
 
-The shared [schemas](mbot2_broker/schemas) and [five scenarios](tests/fixtures)
+The shared [schemas](mbot2_broker/schemas) and [conformance fixtures](tests/fixtures)
 are vendored from `pmg-meine/mbot2_protocol` commit
-`b31f9470849d6ba2419c0f74a2c3c1d1d389ff62`, protocol `0.1.0` and pairing
-format v1. For upgrades review the pinned specification, refresh the bundle
+`8738cdb45cce14477510eadcfdbdf77a1c240720`, protocol `0.2.0` and pairing
+format v1. This broker negotiates only `0.2.0`. Update browser and iPad
+clients together. The broker package version is independent of the wire
+version. For upgrades review the pinned specification, refresh the bundle
 and fixtures together, update the version and rerun conformance tests.

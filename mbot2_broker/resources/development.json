@@ -1,7 +1,7 @@
 {
   "endpoints": {
     "browser": {"host": "127.0.0.1", "port": 8765, "allowed_origins": ["http://localhost:8000"]},
-    "bridge": {"host": "127.0.0.1", "port": 8766, "advertised_endpoint": "wss://broker.local:8766"}
+    "bridge": {"host": "127.0.0.1", "port": 8766, "advertised_endpoint": "wss://192.0.2.1:8766"}
   },
   "tls": {"mode": "development"},
   "pairing": {"token_lifetime_seconds": 120, "failed_attempts_per_minute": 120},

@@ -32,7 +32,8 @@ class Broker:
         self.connections: set[Connection] = set()
         self.stopping = False
 
-    def dispatch(self, conn: Connection, raw: str, now: float) -> None:
+    async def dispatch(self, conn: Connection, raw: str, timestamp: float | None = None) -> None:
+        now = time.monotonic() if timestamp is None else timestamp
         request_id = None
         notification = False
         try:
@@ -78,6 +79,23 @@ class Broker:
                 if session and conn.role == "bridge" and (client := session.online("client")):
                     session.route.notify(client, msg, raw)
                 return
+            if conn.role == "client" and (
+                (method == "session.create" and not session and VERSION in msg["params"]["versions"])
+                or (
+                    method == "session.pairing.renew" and session and msg["params"]["sessionId"] == session.id
+                )
+            ):
+                try:
+                    await self.cfg.check_advertisement()
+                except ValueError:
+                    log.warning("event=advertisement_rejected")
+                    raise Fault(-32603) from None
+                # DNS may yield. Recheck ownership, deadlines and capacity before mutating state.
+                if conn.closing or self.stopping:
+                    return
+                now = time.monotonic() if timestamp is None else timestamp
+                if session and not self.sessions.get(conn.session_id, now):
+                    return
             if not session:
                 self.sessions.bind(conn, msg, now)
                 return
@@ -145,7 +163,7 @@ class Broker:
                 if not isinstance(raw, str):
                     await socket.close(1003)
                     break
-                self.dispatch(conn, raw, time.monotonic())
+                await self.dispatch(conn, raw)
                 del raw
                 # recv() and send() can finish synchronously under load.
                 await asyncio.sleep(0)
@@ -175,16 +193,16 @@ class Broker:
                 host = request.headers.get_all("Host")
                 port = socket.local_address[1]
                 expected = Endpoint(endpoint.host, port, endpoint.ssl).authority
-                allowed = {expected, f"localhost:{port}"}
+                allowed = {expected}
                 if port == (443 if endpoint.ssl else 80):
-                    allowed.update({expected.rsplit(":", 1)[0], "localhost"})
+                    allowed.add(expected.rsplit(":", 1)[0])
                 if len(host) != 1 or host[0] not in allowed:
                     return socket.respond(HTTPStatus.FORBIDDEN, "Invalid Host")
             return None
 
         return serve(
             lambda ws: self.handle(ws, role),
-            endpoint.host,
+            "127.0.0.1" if browser and endpoint.host == "localhost" else endpoint.host,
             endpoint.port,
             ssl=endpoint.ssl,
             origins=[Origin(o) for o in self.cfg.origins] if browser else [None],
@@ -202,6 +220,15 @@ class Broker:
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[tuple[int, int]]:
+        await self.cfg.check_advertisement()
+        if self.cfg.mode == "disabled":
+            log.warning(
+                "event=unencrypted tls=disabled browser=%s bridge=%s advertised=%s "
+                "Unencrypted WS exposes credentials, programs and commands. Trusted LAN only.",
+                self.cfg.browser.url,
+                self.cfg.bridge.url,
+                self.cfg.advertised,
+            )
         async with AsyncExitStack() as stack:
             browser = await stack.enter_async_context(self.listener(self.cfg.browser, "client"))
             bridge = await stack.enter_async_context(self.listener(self.cfg.bridge, "bridge"))
@@ -209,8 +236,8 @@ class Broker:
                 "event=started version=%s protocol=%s browser=%s bridge=%s advertised=%s tls=%s capacity=%d",
                 __version__,
                 VERSION,
-                self.cfg.browser.authority,
-                self.cfg.bridge.authority,
+                self.cfg.browser.url,
+                self.cfg.bridge.url,
                 self.cfg.advertised,
                 self.cfg.mode,
                 self.cfg.max_sessions,

@@ -8,7 +8,7 @@ import pytest
 
 from mbot2_broker.broker import Broker
 from mbot2_broker.config import RESOURCES, Config, advertised_host
-from mbot2_broker.protocol import VERSION, Fault, decode, encode
+from mbot2_broker.protocol import SCHEMAS, VERSION, Fault, decode, encode
 from mbot2_broker.transport import Connection
 
 
@@ -20,7 +20,7 @@ def data():
 @pytest.mark.parametrize(
     "endpoint",
     [
-        "ws://broker.local:8766",
+        "ws://public.example:8766/",
         "wss://localhost:8766",
         "wss://a.localhost:1",
         "wss://127.1:8766",
@@ -114,25 +114,25 @@ def test_strict_json(raw):
         decode(raw)
 
 
-def test_credential_lifecycle_and_absolute_deadlines(data):
+async def test_credential_lifecycle_and_absolute_deadlines(data):
     broker = Broker(Config.parse(data))
 
     def connection(role):
         return Connection(Mock(), role, 16, broker.traffic)
 
-    def rpc(c, now, rid, method, **params):
-        broker.dispatch(c, encode(id=rid, method=method, params=params), now)
+    async def rpc(c, now, rid, method, **params):
+        await broker.dispatch(c, encode(id=rid, method=method, params=params), now)
         return decode(c.outbox.get_nowait()[0])
 
     c, b = connection("client"), connection("bridge")
-    info = rpc(c, 0, "a", "session.create", versions=[VERSION])["result"]
+    info = (await rpc(c, 0, "a", "session.create", versions=[VERSION]))["result"]
     sid = info["sessionId"]
     old = info["pairing"]["pairingToken"]
     assert len({old, info["resumeToken"], sid}) == 3 and min(map(len, [old, info["resumeToken"], sid])) >= 22
-    new = rpc(c, 20, "b", "session.pairing.renew", sessionId=sid)["result"]["pairing"]["pairingToken"]
+    new = (await rpc(c, 20, "b", "session.pairing.renew", sessionId=sid))["result"]["pairing"]["pairingToken"]
     assert new != old
     for rid, key, now in [("bad", "X" * 43, 20), ("old", old, 21), ("late", new, 140)]:
-        reply = rpc(b, now, rid, "session.join", versions=[VERSION], sessionId=sid, pairingToken=key)
+        reply = await rpc(b, now, rid, "session.join", versions=[VERSION], sessionId=sid, pairingToken=key)
         assert reply["error"]["code"] == -32012
     broker.sessions.sweep(3620)
     assert c.closing and not broker.sessions.active
@@ -149,6 +149,14 @@ def test_cli(data, tmp_path):
     assert run("run", "--unexpected").returncode == 2
     path = tmp_path / "local.json"
     assert json.loads(run("config", "generate").stdout) == data
+    lan = json.loads(run("config", "generate", "--tls-mode", "disabled").stdout)
+    assert lan == json.loads((RESOURCES / "trusted-lan.json").read_text())
+    cfg = Config.parse(lan)
+    assert cfg.browser.url == "ws://127.0.0.1:8765"
+    assert cfg.bridge.url == cfg.advertised == "ws://192.168.1.23:8766"
+    assert cfg.mode == "disabled"
+    path.write_text(json.dumps(lan))
+    assert run("config", "validate", "--config", path).returncode == 0
     path.write_text(json.dumps(data))
     assert run("config", "validate", "--config", path).returncode == 0
     data["endpoints"]["bridge"]["host"] = "0.0.0.0"
@@ -158,12 +166,12 @@ def test_cli(data, tmp_path):
     assert run("config", "validate", "--config", path).returncode != 0
 
 
-def test_creation_rate_and_lifetime(data):
+async def test_creation_rate_and_lifetime(data):
     data["sessions"].update(max_sessions=1, lifetime_seconds=10)
     broker = Broker(Config.parse(data))
     for now in (0, 10, 20, 60):
         client = Connection(Mock(), "client", 16, broker.traffic)
-        broker.dispatch(
+        await broker.dispatch(
             client, encode(id="start", method="session.create", params=dict(versions=[VERSION])), now
         )
         item = client.outbox.get_nowait()
@@ -185,3 +193,41 @@ def test_examples_match_config_schema():
         data = json.loads(path.read_text())
         Draft202012Validator(SCHEMA).validate(data)
         advertised_host(data["endpoints"]["bridge"]["advertised_endpoint"])
+
+
+@pytest.mark.parametrize("role", ["browser", "bridge"])
+def test_shared_endpoint_policy(role):
+    cases = json.loads((Path(__file__).parent / "fixtures/endpoints.json").read_text())
+    for endpoint, allowed in cases[role].items():
+        if role == "browser":
+            assert SCHEMAS["browserEndpoint"].is_valid(endpoint) == allowed, endpoint
+        elif allowed:
+            assert advertised_host(endpoint)
+        else:
+            with pytest.raises(ValueError):
+                advertised_host(endpoint)
+
+
+@pytest.mark.parametrize(
+    "mode,scheme", [("direct", "ws"), ("proxy", "ws"), ("development", "ws"), ("disabled", "wss")]
+)
+def test_transport_mismatch(data, mode, scheme):
+    data["tls"]["mode"] = mode
+    data["endpoints"]["bridge"]["advertised_endpoint"] = f"{scheme}://192.168.1.23:8766"
+    with pytest.raises(ValueError, match="requires an advertised"):
+        Config.parse(data)
+
+
+def test_lan_requires_explicit_opt_in(data):
+    data["endpoints"]["bridge"].update(host="0.0.0.0", advertised_endpoint="ws://10.2.3.4:8766")
+    with pytest.raises(ValueError):
+        Config.parse(data)
+    data["tls"]["mode"] = "disabled"
+    assert Config.parse(data).bridge.host == "0.0.0.0"
+    data["tls"]["certificate"] = "unused.pem"
+    with pytest.raises(ValueError):
+        Config.parse(data)
+    del data["tls"]["certificate"]
+    data["endpoints"]["browser"]["host"] = "127.0.0.2"
+    with pytest.raises(ValueError):
+        Config.parse(data)
