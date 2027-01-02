@@ -1,0 +1,11 @@
+{
+  "endpoints": {
+    "browser": {"host": "127.0.0.1", "port": 8765, "allowed_origins": ["https://editor.school.example"]},
+    "bridge": {"host": "127.0.0.1", "port": 8766, "advertised_endpoint": "wss://room1.school.example:443"}
+  },
+  "tls": {
+    "mode": "proxy",
+    "browser_certificate": "/etc/mbot2/browser.pem",
+    "browser_private_key": "/etc/mbot2/browser.key"
+  }
+}

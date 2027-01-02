@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["endpoints", "tls"],
+  "$defs": {
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "text": {"type": "string", "minLength": 1, "maxLength": 1024},
+    "seconds": {"type": "integer", "minimum": 1, "maximum": 86400},
+    "count": {"type": "integer", "minimum": 1, "maximum": 4096}
+  },
+  "properties": {
+    "schools": {"$ref":"https://pmg-meine.github.io/mbot2_protocol/classroom/v1/school-v1.json#/$defs/profiles"},
+    "endpoints": {
+      "type": "object", "additionalProperties": false, "required": ["browser", "bridge"],
+      "properties": {
+        "browser": {
+          "type": "object", "additionalProperties": false, "required": ["host", "port", "allowed_origins"],
+          "properties": {
+            "host": {"$ref": "#/$defs/text"}, "port": {"$ref": "#/$defs/port"},
+            "allowed_origins": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
+          }
+        },
+        "bridge": {
+          "type": "object", "additionalProperties": false, "required": ["host", "port", "advertised_endpoint"],
+          "properties": {
+            "host": {"$ref": "#/$defs/text"}, "port": {"$ref": "#/$defs/port"},
+            "advertised_endpoint": {"$ref": "#/$defs/text"}
+          }
+        }
+      }
+    },
+    "dashboard": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "host": {"$ref": "#/$defs/text"}, "port": {"$ref": "#/$defs/port"},
+        "advertised_endpoint": {"$ref": "#/$defs/text"},
+        "allow_insecure_lan": {"type": "boolean"},
+        "certificate": {"$ref": "#/$defs/text"}, "private_key": {"$ref": "#/$defs/text"}
+      }
+    },
+    "tls": {
+      "type": "object", "additionalProperties": false, "required": ["mode"],
+      "properties": {
+        "mode": {"enum": ["direct", "proxy", "development", "disabled"]},
+        "certificate": {"$ref": "#/$defs/text"}, "private_key": {"$ref": "#/$defs/text"},
+        "browser_certificate": {"$ref": "#/$defs/text"}, "browser_private_key": {"$ref": "#/$defs/text"}
+      }
+    },
+    "sessions": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "max_sessions": {"$ref": "#/$defs/count"},
+        "reconnect_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 600},
+        "lifetime_seconds": {"$ref": "#/$defs/seconds"},
+        "idle_timeout_seconds": {"$ref": "#/$defs/seconds"}
+      }
+    },
+    "pairing": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "token_lifetime_seconds": {"type": "integer", "minimum": 1, "maximum": 120},
+        "failed_attempts_per_minute": {"$ref": "#/$defs/count"}
+      }
+    },
+    "limits": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "connections_per_listener": {"$ref": "#/$defs/count"},
+        "registrations_per_listener": {"$ref": "#/$defs/count"},
+        "max_message_bytes": {"type": "integer", "minimum": 4096, "maximum": 1048576},
+        "queue_size": {"type": "integer", "minimum": 1, "maximum": 16},
+        "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 60}
+      }
+    },
+    "logging": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"level": {"enum": ["DEBUG", "INFO", "WARNING", "ERROR"]}}
+    }
+  }
+}

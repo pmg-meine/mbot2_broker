@@ -1,0 +1,18 @@
+[Unit]
+Description=mBot2 classroom broker
+After=network.target
+
+[Service]
+User=mbot2
+Group=mbot2
+WorkingDirectory=/opt/mbot2
+ExecStart=/opt/mbot2/venv/bin/mbot2-broker run --config /etc/mbot2/config.json
+Restart=on-failure
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
