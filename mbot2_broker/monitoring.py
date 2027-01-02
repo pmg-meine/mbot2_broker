@@ -74,6 +74,8 @@ class Monitor:
             "bridge_url": cfg.bridge.url,
             "advertised_url": cfg.advertised,
             "dashboard_url": self.dashboard_url,
+            "classroom": cfg.classroom_status,
+            "unencrypted": cfg.mode == "disabled",
             "capacity": cfg.max_sessions,
             "viewers": self.viewers,
             "cpu": cpu,
@@ -82,6 +84,20 @@ class Monitor:
             "tx": (stats["bytes"] - self.previous_tx) / elapsed / 1000,
             **stats,
             "sessions": [session_summary(s, now) for s in self.broker.sessions.active.values()],
+            "presence": [
+                {
+                    "name": entry.label,
+                    "browser": "online" if conn.role == "client" else "absent",
+                    "bridge": "online" if conn.role == "bridge" else "absent",
+                    "status": "classroom",
+                    "age": int(now - entry.created),
+                    "inactive": None,
+                    "messages": 0,
+                    "bytes": 0,
+                    "received": 0,
+                }
+                for conn, entry in self.broker.classroom.active.items()
+            ],
         }
         self.previous, self.previous_rx, self.previous_tx = now, stats["received"], stats["bytes"]
         return self.latest

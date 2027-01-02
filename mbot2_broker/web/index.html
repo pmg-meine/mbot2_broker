@@ -23,7 +23,10 @@
   <section id="gate" role="status"><h1>Connecting…</h1><p></p></section>
   <main class="wrap" hidden>
     <div class="heading">
-      <h1>Classroom overview</h1>
+      <div>
+        <h1>Classroom overview</h1>
+        <div class="room"><span id="classroom"></span> <strong id="unencrypted" hidden>Unencrypted WS</strong></div>
+      </div>
       <details>
         <summary><svg><use href="#network"/></svg>Endpoints</summary>
         <dl class="card">
@@ -37,8 +40,8 @@
     <section class="overview">
       <article class="card"><h2>Connections</h2>
         <div class="devices">
-          <div><svg><use href="#computer"/></svg><b id="browsers"></b>Browsers</div>
-          <div><svg><use href="#tablet"/></svg><b id="bridges"></b>iPad bridges</div>
+          <div><svg><use href="#computer"/></svg><b id="browsers"></b>Browsers<small><span id="registered_browsers"></span> registered</small></div>
+          <div><svg><use href="#tablet"/></svg><b id="bridges"></b>iPads<small><span id="registered_ipads"></span> registered</small></div>
           <div><svg><use href="#eye"/></svg><b id="viewers"></b>Viewers</div>
         </div>
       </article>
@@ -63,21 +66,22 @@
     </section>
     <section class="workspace">
       <article class="card roster">
-        <div class="title"><h2>Sessions <span id="active"></span></h2><span id="capacity"></span></div>
-        <nav aria-label="Filter sessions">
+        <div class="title"><h2>Live roster <span id="rows"></span></h2><span id="capacity"></span></div>
+        <nav aria-label="Filter roster">
           <button data-filter="all" aria-pressed="true">All</button>
+          <button data-filter="classroom">Classroom only <span id="registered"></span></button>
           <button data-filter="paired">Paired <span id="paired"></span></button>
           <button data-filter="waiting">Waiting <span id="waiting"></span></button>
           <button data-filter="reconnecting">Reconnecting <span id="disconnected"></span></button>
         </nav>
         <div class="scroll"><table>
-          <thead><tr><th>Session</th><th>Status</th><th>Browser</th><th>iPad</th><th>Age</th><th>Last active</th><th>Messages</th><th>Data</th></tr></thead>
+          <thead><tr><th>Entry</th><th>Status</th><th>Browser</th><th>iPad</th><th>Age</th><th>Last active</th><th>Messages</th><th>Data</th></tr></thead>
           <tbody></tbody>
         </table></div>
         <p id="empty">No sessions yet</p>
       </article>
       <aside class="card" id="detail">
-        <div class="kicker">Session details</div>
+        <div class="kicker" id="detailTitle">Roster details</div>
         <p id="hint">Select a session to inspect its connections and traffic.</p>
         <section id="selected" hidden>
           <div class="title"><h2 id="name"></h2><span id="badge"></span></div>
@@ -87,7 +91,7 @@
             <div><svg><use href="#tablet"/></svg>iPad bridge<strong id="bridge"></strong></div>
           </div>
           <dl>
-            <dt>Session age</dt><dd id="age"></dd>
+            <dt>Age</dt><dd id="age"></dd>
             <dt>Last activity</dt><dd id="inactive"></dd>
             <dt>Messages</dt><dd id="count"></dd>
             <dt>Incoming data</dt><dd id="received"></dd>

@@ -11,6 +11,8 @@ from simple_python_app.subcommand_application import SubcommandApplication
 from . import __version__
 from .broker import Broker
 from .config import RESOURCES, Config
+from .protocol import Fault, decode
+from .school import AmbiguousRooms
 
 
 async def run_broker(config: Config, open_dashboard: bool = False) -> None:
@@ -47,6 +49,9 @@ class Application(SubcommandApplication):
             "config generate", "Print a JSON configuration template", "", self.generate
         )
         generate.parser.add_argument(
+            "--school", action="store_true", help="Include demo schools (requires --tls-mode disabled)"
+        )
+        generate.parser.add_argument(
             "--tls-mode",
             choices=("development", "disabled"),
             default="development",
@@ -59,6 +64,7 @@ class Application(SubcommandApplication):
         ):
             command = self.add_subcommand(name, help_text, "", self.execute)
             command.parser.set_defaults(serve=name != "config validate", gui=name == "gui")
+            command.parser.add_argument("--room", metavar="SCHOOL/ROOM", help="Choose a locally matched room")
             if name == "run":
                 command.parser.add_argument(
                     "--open-dashboard",
@@ -73,7 +79,7 @@ class Application(SubcommandApplication):
         assert self._args
         if self._args.handler == self.generate:
             filename = "trusted-lan.json" if self._args.tls_mode == "disabled" else "development.json"
-            self._args.config = RESOURCES / filename
+            self._args.config = RESOURCES / ("school.json" if self._args.school else filename)
         elif not self._args.config:
             self._args.config = (
                 self.find_file(self.application_config_search_paths, self.application_config_search_filenames)
@@ -81,6 +87,9 @@ class Application(SubcommandApplication):
             )
 
     def generate(self, args: argparse.Namespace) -> int:
+        if args.school and args.tls_mode != "disabled":
+            self.logm.error("The synthetic school template requires --tls-mode disabled")
+            return 2
         print(Path(args.config).read_text(), end="")
         return 0
 
@@ -88,14 +97,37 @@ class Application(SubcommandApplication):
         try:
             if self.application_config is None:
                 raise ValueError("Expected configuration object")
-            config = Config.parse(self.application_config)
+            # The framework's JSON loader accepts duplicate keys. Require a strict
+            # round trip before trusting profile fields or generating school QRs.
+            if self.application_config_filepath:
+                try:
+                    strict = decode(Path(self.application_config_filepath).read_text(encoding="utf-8"))
+                except Fault:
+                    raise ValueError("Expected strict UTF-8 JSON with unique keys") from None
+                if strict != self.application_config:
+                    raise ValueError("Configuration changed while reading")
+            try:
+                config = Config.parse(self.application_config, args.room)
+            except AmbiguousRooms as ambiguity:
+                if not args.gui:
+                    raise
+                try:
+                    from .desktop import choose_room
+                except ImportError:
+                    raise ValueError("Room selection requires Tkinter or --room") from None
+                choice = choose_room(ambiguity.rooms)
+                if not choice:
+                    return 2
+                config = Config.parse(self.application_config, choice)
             if not args.serve:
                 asyncio.run(config.check_advertisement())
         except (ValueError, OSError) as exc:
             self.logm.error("Invalid configuration: %s", exc)
             return 2
         if not args.serve:
-            print(f"Valid configuration ({self.application_config_filepath}, TLS mode {config.mode})")
+            print(
+                f"Valid configuration ({self.application_config_filepath}, TLS mode {config.mode}, {config.classroom_status}, {config.advertised})"
+            )
             return 0
         logging.getLogger("mbot2_broker").setLevel(
             "DEBUG" if args.verbose else "WARNING" if args.quiet else config.level

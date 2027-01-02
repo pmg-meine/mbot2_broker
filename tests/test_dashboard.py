@@ -284,8 +284,14 @@ async def test_desktop_and_browser(config, monkeypatch):
     """Drive real Tk buttons and two browser tabs without using the operator's clipboard or browser."""
     from importlib import import_module
 
-    from mbot2_broker import desktop
+    from test_classroom import interfaces, register, school_data
 
+    from mbot2_broker import desktop
+    from mbot2_broker.config import Config
+
+    with interfaces("10.10.1.20"):
+        school = Config.parse(school_data())
+    config = replace(config, room=school.room, classroom_status=school.classroom_status)
     playwright = import_module("playwright.async_api")
     opened: queue.SimpleQueue[str] = queue.SimpleQueue()
     copied: list[str] = []
@@ -310,6 +316,9 @@ async def test_desktop_and_browser(config, monkeypatch):
 
     try:
         await pump_until(lambda: ui.values["status"].get().endswith("Running"))
+        ui.show_qr()
+        assert ui.qr_window and ui.qr_image.width() > 200
+        ui.qr_window.destroy()
         ui.actions[0].invoke()
         ui.actions[1].invoke()
         await pump_until(lambda: copied and not opened.empty())
@@ -319,6 +328,9 @@ async def test_desktop_and_browser(config, monkeypatch):
         await hello(c, b)
         other, peer, info, _ = await pair(ports)
         await hello(other, peer)
+        tablet = await bridge(ports[1])
+        await register(tablet, "ipad")
+        await pump_until(lambda: ui.roster.exists("iPad 01"))
         async with playwright.async_playwright() as pw:
             chromium = await pw.chromium.launch()
             pages = [await chromium.new_page() for _ in range(2)]
@@ -328,6 +340,12 @@ async def test_desktop_and_browser(config, monkeypatch):
                 await page.wait_for_selector("main")
                 assert not urlsplit(page.url).fragment
             await pages[0].reload()
+            await pages[1].get_by_role("button", name="iPad 01").click()
+            assert (
+                await pages[1].locator("#detailTitle").text_content()
+                == "Classroom only · No hardware session"
+            )
+            assert await pages[1].locator("#classroom").text_content() == school.classroom_status
             await pages[0].get_by_role("button", name="Session 02").click()
             await pump_until(lambda: ui.values["viewers"].get() == "2")
             await peer.close()
@@ -347,6 +365,9 @@ async def test_desktop_and_browser(config, monkeypatch):
             await pump_until(lambda: copied)
             await pages[0].goto(copied[0])
             await pages[0].get_by_role("button", name="Session 01").wait_for()
+            await pages[0].get_by_role("button", name="iPad 01").wait_for()
+            await tablet.close()
+            await pump_until(lambda: not ui.roster.exists("iPad 01"))
             await chromium.close()
         monkeypatch.setattr(desktop.messagebox, "askyesno", lambda *args, **kwargs: False)
         ui.close()

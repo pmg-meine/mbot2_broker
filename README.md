@@ -8,7 +8,8 @@ There is no robot driver, interpreter, database, external account or telemetry.
 A private LAN is sufficient.
 
 [German classroom setup](docs/src/klassenraum.md) ·
-[Protocol 0.2.0](https://github.com/pmg-meine/mbot2_protocol/tree/8738cdb45cce14477510eadcfdbdf77a1c240720)
+[Protocol 0.2.0](https://github.com/pmg-meine/mbot2_protocol/tree/8738cdb45cce14477510eadcfdbdf77a1c240720) ·
+[Classroom v1](https://github.com/pmg-meine/mbot2_protocol/blob/4374cd8a209b8e4e86100a1ec0aee7bc3f727e30/spec/classroom.md)
 
 ## Install and try locally
 
@@ -62,7 +63,7 @@ one instance in the teacher's protected interactive session. Keep that session
 signed in throughout the lesson. Stop any WinSW or systemd instance first.
 The GUI starts its own broker and cannot attach to a running service.
 
-![Desktop with a running broker and nine sessions](docs/screenshots/desktop.png)
+![Teacher desktop with a selected room and mixed roster](docs/screenshots/school-desktop.png)
 
 **Open dashboard** opens an authenticated page in the default browser.
 **Copy dashboard link** puts the complete link on the clipboard. All page
@@ -84,7 +85,7 @@ connections, pairing and robot traffic continue. The web page has no controls
 for the broker. **Stop broker** and closing the window ask for confirmation
 when sessions are active. **Start broker** starts fresh with a new secret.
 
-![Live session list and selected session details](docs/screenshots/dashboard.png)
+![Live roster with an unpaired iPad selected](docs/screenshots/classroom.png)
 
 Select a row to inspect connection state, age, last activity and traffic.
 Display numbers stay with a session through reconnection. Ended sessions
@@ -128,6 +129,97 @@ interception and tampering.** Only on a trusted isolated network, omit both
 PEM fields and explicitly use e.g.
 `"dashboard": {"host":"192.168.1.23","port":8767,"allow_insecure_lan":true}`.
 The resulting link uses HTTP on that private IP. There is no automatic fallback.
+
+## One school configuration for two rooms
+
+The optional [school example](mbot2_broker/resources/school.json) uses the
+shared fictional Demo School profile. Generate that example only for an
+explicitly trusted LAN. **WS is unencrypted** and exposes registration,
+credentials and robot traffic to interception and modification. Use direct
+WSS on shared networks.
+
+~~~sh
+mbot2-broker config generate --school --tls-mode disabled > school.json
+mbot2-broker config validate --config school.json
+mbot2-broker gui --config school.json
+~~~
+
+1. Replace the example school and room IDs, names, exact SSIDs and addresses
+   locally. Keep IDs stable. Set the exact browser origin, e.g.
+   `https://pmg-meine.github.io` only if you trust **every** project on that
+   host. Save UTF-8 JSON with unique keys. On Windows use Python UTF-8 mode
+   (`PYTHONUTF8=1`) for non-ASCII names. Keep the file out of Git.
+2. Deploy the same file on both terminal servers. Keep browser access on
+   `127.0.0.1:8765`. Permit the room port (TCP 8766 in the example) from the
+   iPad network only. No extra presence port, device discovery or dashboard
+   access is needed. For a service use `mbot2-broker run --config school.json`.
+3. Check the selected room at validation and launch. The broker enumerates
+   local interfaces with psutil, ignores wildcard and loopback addresses,
+   normalizes IPv4-mapped IPv6 and matches by exact IP. Repeated interface
+   addresses count once. DNS names require exclusively private IPv4 or
+   unique local IPv6 answers. Prefer a single reserved address per room.
+
+| Assigned addresses in the example | Result |
+| --- | --- |
+| `10.10.1.20` | Computerraum A, `ws://10.10.1.20:8766` |
+| `10.10.1.21` | Computerraum B, `ws://10.10.1.21:8766` |
+| Neither | Visible standalone status, loopback fallback and no registration or school QR |
+| Both | Choose in Tk or pass e.g. `--room school-demo/room-b` to `config validate`, `run` or `gui`. Only matched rooms are eligible |
+
+With `schools` present, `endpoints.bridge` is the explicit **loopback-only**
+standalone fallback. Its example advertisement `ws://10.10.1.254:8766` is
+synthetic. Do not scan pairing codes in this state. Check the room assignment
+before a lesson. A match replaces the bridge bind IP, port and advertisement
+with the selected local address, room port and **exact** profile URL. The
+browser, dashboard, origin checks and TLS policy remain independent. Omit
+`schools` entirely for existing home or standalone installations.
+
+School mode accepts `tls.mode` of `disabled` with WS or `direct` with WSS
+throughout the configuration. Development and proxy modes remain available
+without profiles. For direct TLS, use the four certificate and key settings
+from [windows.json](examples/windows.json), change all bridge URLs to WSS
+and provision the same paths locally with the appropriate server certificates.
+The advertised name or IP must match a certificate SAN, including for the
+fallback if used. Private keys stay on their respective servers. An invalid
+profile or transport conflict blocks startup. There is no downgrade.
+
+### Onboard iPads and read the roster
+
+Choose **Show school QR code** on the teacher desktop. The broker generates
+[one school QR](docs/screenshots/school-qr.png) locally with qrcode and Pillow.
+It contains only the selected school's complete `mbot2-school` v1 profile,
+including all its rooms. Compact UTF-8 JSON is limited to 2,048 bytes at
+error correction M. SSIDs are distinct, case-sensitive and at most 32 UTF-8
+bytes each. No passwords, keys, dashboard links or pairing data belong in
+this profile. Share it only with intended users.
+
+Review the school, SSIDs and room URLs on the iPad before accepting. After
+an address change update both servers, restart and rescan with the same
+school ID to offer replacement. The iPad checks the SSID locally and asks
+for a room. The school QR grants no hardware access. Use the separate
+pairing QR below for a robot.
+
+- A fresh browser socket sends `classroom.register` with
+  `{"version":1,"kind":"browser"}` and inherits the selected room. An iPad
+  sends `kind: "ipad"` with matching `schoolId` and `roomId` on the native
+  listener. See the [complete exchanges](tests/fixtures/classroom/).
+- Each registration is one **Classroom** row. It uses no hardware slot,
+  permits only Ping/Pong and close, and has no application traffic. The
+  roster is available only on the teacher desktop and authenticated dashboard.
+  Display numbers are local to the running broker. There are no device IDs,
+  student names or persistent records. Registered counts are a subset of the
+  online browser/iPad totals. Viewers are counted separately.
+- For hardware, close the presence socket first and pair on a fresh socket.
+  **Waiting** is an explicit hardware session. A **Paired** row counts two
+  online clients. Legacy participants follow the same counting rules.
+  **Reconnecting** keeps the row and counts only online roles. Wait for
+  recovery to finish before registering again. A delayed close can briefly
+  overlap a reconnect. The broker never merges clients by IP.
+- Closing a socket removes its registration. WebSocket Pings run every
+  20 seconds with a Pong timeout of at most 10 seconds. On late startup or
+  restart, eligible clients retry with backoff and jitter. A room mismatch
+  needs correction. Only presence can recover automatically after a broker
+  restart. No authorization or command is replayed.
 
 ## Browser and iPad without certificates
 
@@ -181,6 +273,9 @@ flowchart LR
       B[Browser listener] --> S[In-memory sessions]
       S --> D[Bridge listener]
       S --> M[Monitoring snapshots]
+      B --> P[Classroom presence]
+      D --> P
+      P --> M
       M --> T[Tk desktop]
       M --> W[Dashboard server]
     end
@@ -284,6 +379,8 @@ See the [configuration schema](mbot2_broker/resources/application_config_schema.
 | `sessions.idle_timeout_seconds` | 3600 since last accepted request. Send `bridge.ping` during long passive monitoring |
 | `sessions.lifetime_seconds` | 28800 absolute, maximum 86400 |
 | `limits.connections_per_listener` | 64, at least the session capacity |
+| `limits.registrations_per_listener` | 64 classroom registrations per role, also subject to the shared socket limit |
+| `schools` | Optional nonempty list of [school profiles](#one-school-configuration-for-two-rooms) |
 | `limits.max_message_bytes` | 262144 UTF-8 bytes, range 4096–1048576 |
 | `limits.queue_size` | 16 outbound messages per connection, range 1–16 |
 | `limits.timeout_seconds` | 10 for opening, binding, RPC responses, sends and pong timeout |
@@ -444,3 +541,11 @@ format v1. This broker negotiates only `0.2.0`. Update browser and iPad
 clients together. The broker package version is independent of the wire
 version. For upgrades review the pinned specification, refresh the bundle
 and fixtures together, update the version and rerun conformance tests.
+
+Classroom v1 is pinned separately to protocol PR #4 commit
+`4374cd8a209b8e4e86100a1ec0aee7bc3f727e30`. The [classroom schemas](mbot2_broker/schemas/classroom)
+and [shared fixtures](tests/fixtures/classroom) are used offline.
+`tests/test_classroom.py` uses zxing-cpp to decode the QR, exercises the
+registration errors and lifecycle checkpoints, and runs 25 browser tabs and
+25 iPads through delayed startup, pairing, disconnect and restart on loopback.
+Screenshots use simulated interfaces and isolated test ports.

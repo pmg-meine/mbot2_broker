@@ -27,6 +27,8 @@ ERRORS = {
     -32017: "Resource limit",
     -32018: "Invalid state",
     -32020: "Peer unavailable",
+    -32021: "School or room mismatch",
+    -32022: "Classroom unavailable",
 }
 
 
@@ -36,7 +38,7 @@ class Fault(Exception):
         super().__init__(ERRORS[code])
 
 
-def _schemas() -> tuple[dict[str, Draft202012Validator], set[str], set[str]]:
+def _schemas() -> tuple[dict[str, Draft202012Validator], set[str], set[str], Registry]:
     docs = [
         json.loads(p.read_text(encoding="utf-8")) for p in (Path(__file__).parent / "schemas").rglob("*.json")
     ]
@@ -47,6 +49,8 @@ def _schemas() -> tuple[dict[str, Draft202012Validator], set[str], set[str]]:
         for name in doc.get("$defs", {}):
             if name in ("bridgeEndpoint", "browserEndpoint") or name.endswith((".params", ".result")):
                 validators[name] = Draft202012Validator({"$ref": f"{uri}#/$defs/{name}"}, registry=registry)
+        if uri.endswith("/registration-v1.json"):
+            validators["registration"] = Draft202012Validator(doc, registry=registry)
         if uri.endswith("/pairing-v1.json"):
             validators["pairing"] = Draft202012Validator(doc, registry=registry)
         if uri.endswith("/error.json"):
@@ -56,10 +60,10 @@ def _schemas() -> tuple[dict[str, Draft202012Validator], set[str], set[str]]:
             requests, events = [
                 {item["properties"]["method"]["const"] for item in kind["oneOf"]} for kind in doc["oneOf"][:2]
             ]
-    return validators, requests, events
+    return validators, requests, events, registry
 
 
-SCHEMAS, REQUESTS, EVENTS = _schemas()
+SCHEMAS, REQUESTS, EVENTS, REGISTRY = _schemas()
 
 
 def _object(pairs: list[tuple[str, Any]]) -> Message:

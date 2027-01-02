@@ -94,3 +94,51 @@ iPads. HTTP ohne Zertifikate nur in einem isolierten, vertrauenswürdigen
 LAN mit privater IP und ausdrücklich gesetztem `"allow_insecure_lan": true`
 verwenden. Dabei lassen sich Schlüssel und Sitzungsdaten mitlesen oder
 verändern.
+
+## Schulprofil und automatische Raumerkennung
+
+Die Beispieldatei `mbot2_broker/resources/school.json` für zwei Räume
+enthält nur erfundene Daten. Für den Test im isolierten, vertrauenswürdigen
+LAN die Vorlage mit `mbot2-broker config generate --school --tls-mode disabled > schule.json`
+erzeugen. Die Verbindungen sind **unverschlüsselt**. In gemeinsam genutzten
+Netzen `tls.mode` auf `direct` setzen, alle Adressen für die iPads auf
+`wss://` umstellen und die vier Zertifikats- und Schlüsselpfade wie in der
+Windows-Vorlage eintragen. Schlüssel je Server getrennt bereitstellen.
+
+1. In `schools` die Schul-ID, den Namen, die exakten WLAN-Namen
+   (`wifi_ssids`) und alle Räume (`classrooms`) mit stabiler ID, Namen und
+   vollständiger Broker-Adresse eintragen. Nur private IPv4-Adressen oder
+   lokale IPv6-Adressen aus `fc00::/7` verwenden. Bei DNS-Namen müssen alle
+   Antworten diese Bedingung erfüllen. Keine Kennwörter aufnehmen.
+   Die JSON-Datei als UTF-8 speichern und unter Windows bei Bedarf
+   `PYTHONUTF8=1` setzen. Die Datei mit echten Daten nicht ins Git übernehmen.
+2. Dieselbe Datei auf beiden Terminalservern einsetzen. Die Browser bleiben
+   auf `127.0.0.1:8765`. Die Origin des Editors ausdrücklich freigeben.
+   Nur den Raumport (im Beispiel TCP 8766) aus dem iPad-Netz zulassen.
+   `endpoints.bridge.host` muss im Schulbetrieb auf Loopback bleiben.
+   Diese Einstellung dient als Rückfall, falls kein Raum passt.
+3. `mbot2-broker config validate --config schule.json` ausführen. Beim
+   Start vergleicht der Broker die lokalen IP-Adressen mit den Raumadressen.
+   `10.10.1.20` wählt Computerraum A, `10.10.1.21` Computerraum B.
+   Ein Treffer bestimmt die lokale Bindung, den Port und die bekannt
+   gegebene Adresse. Bei mehreren Treffern im Fenster auswählen oder
+   `--room school-demo/room-b` zur Prüfung und zum Start ergänzen.
+   Nur lokale Treffer sind zulässig.
+4. Bei **Standalone · no matching room** bleiben beide Schülerzugänge auf
+   Loopback. Keine Kopplung mit dem Beispielziel durchführen. IP-Adressen
+   prüfen und neu starten. Ohne `schools` bleibt der bisherige Einzelbetrieb
+   erhalten.
+5. Mit `mbot2-broker gui --config schule.json` starten. **Show school QR code**
+   zeigt genau ein Schulprofil mit allen Räumen. Auf dem iPad scannen,
+   WLAN-Namen und Ziele prüfen und das Speichern bestätigen. Nach einer
+   Adressänderung dieselbe Schul-ID verwenden und das Ersetzen bestätigen.
+   Das Profil darf höchstens 2.048 UTF-8-Bytes umfassen. Die Kopplung mit
+   einem Roboter erfordert einen eigenen, kurz gültigen Code.
+
+Auch `mbot2-broker run --config schule.json` unterstützt die Anmeldung ohne
+Dashboard. Jeder angemeldete Browser-Tab und jedes ungekoppelte iPad hat
+eine eigene Zeile **Classroom**. **Waiting** bedeutet, dass die Kopplung
+angefordert wurde. **Paired** zählt zwei Geräte in einer Zeile. Während
+**Reconnecting** zählen nur noch verbundene Geräte. Die Anmeldung gewährt
+keinen Zugriff auf die Liste oder auf Roboter. Nach einem Neustart können
+sich die Geräte erneut anmelden. Die Kopplung muss neu erfolgen.

@@ -14,6 +14,7 @@ from .config import Config
 from .monitoring import Snapshot
 from .protocol import VERSION
 from .runtime import monitored_broker, open_link
+from .school import Room
 
 NAVY = "#112942"
 INK = "#162e48"
@@ -21,6 +22,33 @@ MUTED = "#536980"
 BG = "#eef3f8"
 TEAL = "#00796e"
 WHITE = "#ffffff"
+
+
+def choose_room(rooms: list[Room]) -> str | None:
+    """Resolve ambiguity before starting any listeners. There is no default selection."""
+    try:
+        window = tk.Tk()
+    except tk.TclError:
+        raise ValueError("Cannot display room selection. Supply --room explicitly.") from None
+    window.title("mBot2 Broker · Select classroom")
+    ttk.Label(window, text="Multiple local rooms found. Choose one to start the broker.").pack(
+        padx=16, pady=16
+    )
+    choices = tk.Listbox(window, width=88, height=min(len(rooms), 12), exportselection=False)
+    for room in rooms:
+        choices.insert("end", f"{room.key}   {room.endpoint}   {room.label}")
+    choices.pack(fill="both", expand=True, padx=16)
+    result = None
+
+    def select() -> None:
+        nonlocal result
+        if choices.curselection():
+            result = rooms[choices.curselection()[0]].key
+            window.destroy()
+
+    ttk.Button(window, text="Use selected room", command=select).pack(pady=12)
+    window.mainloop()
+    return result
 
 
 class Worker(threading.Thread):
@@ -91,6 +119,7 @@ class Desktop:
         self.config = config
         self.worker: Worker | None = None
         self.closing = False
+        self.qr_window: tk.Toplevel | None = None
         self.stopping = False
         self.values: dict[str, tk.StringVar] = {}
         root.title("mBot2 Broker")
@@ -123,7 +152,8 @@ class Desktop:
                 foreground=[("disabled", "#8896a5")],
             )
 
-        header = tk.Frame(root, bg=NAVY, padx=22, pady=16)
+        compact = root.winfo_screenheight() < 900
+        header = tk.Frame(root, bg=NAVY, padx=22, pady=6 if compact else 16)
         header.pack(fill="x")
         mark = tk.Canvas(header, width=42, height=42, highlightthickness=0, bg=NAVY)
         mark.pack(side="left", padx=(0, 12))
@@ -138,8 +168,20 @@ class Desktop:
         self.status = self.metric(header, "status", 12, NAVY)
         self.status.pack(side="right")
         self.metric(header, "uptime", 11, NAVY).pack(side="right", padx=20)
-        body = tk.Frame(root, bg=BG, padx=18, pady=16)
+        body = tk.Frame(root, bg=BG, padx=18, pady=6 if compact else 16)
         body.pack(fill="both", expand=True)
+
+        location = tk.Frame(body, bg=WHITE, padx=14, pady=4 if compact else 10)
+        location.pack(fill="x", pady=(0, 5 if compact else 12))
+        if config.room:
+            ttk.Button(
+                location, text="Show school QR code", style="Light.TButton", command=self.show_qr
+            ).pack(side="right")
+        name = self.label(location, config.classroom_status, 11, INK, WHITE, True)
+        name.configure(wraplength=460, justify="left")
+        name.pack(anchor="w")
+        if config.mode == "disabled":
+            self.label(location, "Unencrypted WS · trusted LAN only", 10, "#9c4600").pack(anchor="w")
 
         groups = (
             ("Connections", [("browsers", "Browsers"), ("bridges", "iPad bridges"), ("viewers", "Viewers")]),
@@ -166,9 +208,13 @@ class Desktop:
         grid = tk.Frame(body, bg=BG)
         grid.pack(fill="x")
         for i, (heading, fields) in enumerate(groups):
-            box = tk.Frame(grid, bg=WHITE, padx=14, pady=12)
+            box = tk.Frame(grid, bg=WHITE, padx=14, pady=5 if compact else 12)
             box.grid(
-                row=i // 2, column=i % 2, sticky="nsew", padx=(0, 6) if i % 2 == 0 else (6, 0), pady=(0, 12)
+                row=i // 2,
+                column=i % 2,
+                sticky="nsew",
+                padx=(0, 6) if i % 2 == 0 else (6, 0),
+                pady=(0, 5 if compact else 12),
             )
             grid.columnconfigure(i % 2, weight=1 if not i % 2 else 2)
             self.label(box, heading, 11, INK, WHITE, True).grid(
@@ -179,7 +225,37 @@ class Desktop:
                 self.metric(box, key, 14).grid(row=1, column=col, sticky="w", padx=(0, 12))
                 self.label(box, name, 10, MUTED).grid(row=2, column=col, sticky="w", padx=(0, 12))
 
-        network = tk.Frame(body, bg=WHITE, padx=14, pady=12)
+        roster = tk.Frame(body, bg=WHITE, padx=14, pady=4 if compact else 10)
+        roster.pack(fill="both", expand=True, pady=(0, 5 if compact else 12))
+        self.metric(roster, "registered", 10).pack(anchor="w", pady=(0, 8))
+        columns = ("Entry", "Status", "Browser", "iPad", "Age", "Messages", "Data")
+        style.configure(
+            "Roster.Treeview",
+            background=WHITE,
+            foreground=INK,
+            borderwidth=0,
+            font=(self.family, 10),
+            rowheight=25,
+        )
+        style.configure(
+            "Roster.Treeview.Heading",
+            background=BG,
+            foreground=MUTED,
+            borderwidth=0,
+            font=(self.family, 10, "bold"),
+        )
+        style.map("Roster.Treeview", background=[("selected", TEAL)], foreground=[("selected", WHITE)])
+        self.roster = ttk.Treeview(
+            roster, columns=columns, show="headings", height=5, selectmode="browse", style="Roster.Treeview"
+        )
+        for column, width in zip(columns, (105, 114, 75, 65, 75, 88, 84)):
+            self.roster.heading(column, text=column, anchor="w")
+            self.roster.column(column, width=width)
+        scroll = ttk.Scrollbar(roster, command=self.roster.yview)
+        scroll.pack(side="right", fill="y")
+        self.roster.configure(yscrollcommand=scroll.set)
+        self.roster.pack(fill="both", expand=True)
+        network = tk.Frame(body, bg=WHITE, padx=14, pady=5 if compact else 12)
         network.pack(fill="both", expand=True)
         for key, label, value in (
             ("browser", "Browser", config.browser.url),
@@ -194,7 +270,7 @@ class Desktop:
             field.configure(wraplength=490, justify="right")
             field.pack(side="right")
             self.values[key].set(value)
-        buttons = tk.Frame(body, bg=WHITE, padx=14, pady=12)
+        buttons = tk.Frame(body, bg=WHITE, padx=14, pady=5 if compact else 12)
         buttons.pack(fill="x", pady=(1, 0))
         self.actions = []
         for action, label in (
@@ -219,7 +295,64 @@ class Desktop:
         self.start()
         self.root.after(70, self.poll)
         root.update_idletasks()
+        # Leave space for the taskbar and title bar on small terminal desktops.
+        excess = root.winfo_reqheight() + 85 - root.winfo_screenheight()
+        if excess > 0:
+            self.roster.configure(height=max(1, 5 - (excess + 24) // 25))
+            root.update_idletasks()
         root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
+
+    def show_qr(self) -> None:
+        room = self.config.room
+        if not room:
+            return
+        if self.qr_window and self.qr_window.winfo_exists():
+            self.qr_window.lift()
+            return
+        popup = tk.Toplevel(self.root, bg=WHITE, padx=16, pady=12)
+        self.qr_window = popup
+        popup.title("Schulprofil · " + room.school_name)
+        self.label(popup, "Schule einrichten", 16, INK, WHITE, True).pack()
+        limit = min(700, popup.winfo_screenheight() - 225, popup.winfo_screenwidth() - 60)
+        image = tk.PhotoImage(master=popup, data=room.qr_png(limit))
+        code = tk.Label(popup, image=image, bg=WHITE)
+        self.qr_image = image
+        code.pack()
+        explanation = (
+            "Mit der iPad-App scannen. Schule, WLAN-Namen und alle Räume prüfen. "
+            "Erst danach das Profil speichern oder ersetzen und den Raum auswählen. "
+            "Dieser Code koppelt keinen Roboter."
+        )
+        if self.config.mode == "disabled":
+            explanation += " Unverschlüsselt – nur im vertrauenswürdigen Netz verwenden."
+        text = self.label(popup, explanation, 11, INK)
+        text.configure(wraplength=max(340, image.width()))
+        text.pack()
+        ttk.Button(popup, text="Schließen", command=popup.destroy).pack(pady=(12, 0))
+
+    def update_roster(self, snapshot: Snapshot) -> None:
+        self.values["registered"].set(
+            f"Classroom only     {snapshot['registered_browsers']} registered browsers     "
+            f"{snapshot['registered_ipads']} registered iPads"
+        )
+        removed = set(self.roster.get_children())
+        for item in snapshot["sessions"] + snapshot["presence"]:
+            key = item["name"]
+            values = (
+                key,
+                item["status"].title(),
+                item["browser"].title(),
+                item["bridge"].title(),
+                uptime(item["age"]),
+                item["messages"],
+                amount(item["bytes"]),
+            )
+            if key in removed:
+                removed.remove(key)
+                self.roster.item(key, values=values)
+            else:
+                self.roster.insert("", "end", iid=key, values=values)
+        self.roster.delete(*removed)
 
     def label(self, parent, text, size, color, bg=WHITE, bold=False):
         return tk.Label(
@@ -282,6 +415,7 @@ class Desktop:
             self.root.destroy()
 
     def update(self, snapshot: Snapshot) -> None:
+        self.update_roster(snapshot)
         for key in (
             "active",
             "paired",
@@ -338,6 +472,7 @@ class Desktop:
                     return
                 self.stopping = False
                 self.state("Stopped")
+                self.roster.delete(*self.roster.get_children())
                 for key in self.values.keys() - {"browser", "bridge", "advertised", "dashboard", "status"}:
                     self.values[key].set("—")
                 if not str(self.notice.cget("text")).startswith("Startup failed"):

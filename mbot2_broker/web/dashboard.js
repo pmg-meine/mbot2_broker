@@ -11,7 +11,7 @@ const count = number => number.toLocaleString("en-US");
 const size = n => n >= 1e6 ? (n / 1e6).toFixed(2) + " MB" : (n / 1000).toFixed(1) + " KB";
 const clock = seconds => [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
   .map(n => String(n).padStart(2, "0")).join(":");
-const ago = seconds => seconds < 2 ? "Just now" : seconds < 60 ? seconds + "s ago" :
+const ago = seconds => seconds === null ? "—" : seconds < 2 ? "Just now" : seconds < 60 ? seconds + "s ago" :
   seconds < 3600 ? Math.floor(seconds / 60) + "m ago" : Math.floor(seconds / 3600) + "h ago";
 
 let selected = null;
@@ -36,10 +36,12 @@ function details() {
   byId("hint").hidden = !!item;
   byId("selected").hidden = !item;
   if (!item) {
-    set("hint", selected ? selected + " has ended or expired." : "Select a session to inspect its connections and traffic.");
+    set("detailTitle", "Roster details");
+    set("hint", selected ? selected + " has ended or expired." : "Select a row to inspect connections and traffic.");
     return;
   }
   set("name", item.name);
+  set("detailTitle", item.status === "classroom" ? "Classroom only · No hardware session" : "Hardware session");
   set("badge", title(item.status));
   byId("badge").className = "pill " + item.status;
   for (const role of ["browser", "bridge"]) {
@@ -99,7 +101,7 @@ function roster() {
     row.cells[7].textContent = size(s.bytes);
   }
   byId("empty").hidden = visible > 0;
-  set("empty", sessions.length ? "No sessions match this filter." : "Waiting for the first browser session.");
+  set("empty", sessions.length ? "No entries match this filter." : "Waiting for a browser or iPad.");
   details();
 }
 
@@ -112,11 +114,15 @@ document.querySelectorAll("nav button").forEach(button => {
 });
 
 function render(data) {
-  sessions = data.sessions;
+  sessions = [...data.sessions, ...data.presence];
   if (selected === null && sessions.length) selected = sessions[0].name;
-  for (const key of ["status","browser_url","bridge_url","advertised_url","dashboard_url","active","paired",
+  for (const key of ["status","browser_url","bridge_url","advertised_url","dashboard_url","classroom","paired",
+                     "registered_browsers","registered_ipads",
                      "waiting","disconnected","browsers","bridges","viewers"]) set(key, data[key]);
-  set("capacity", data.capacity + " session limit");
+  byId("unencrypted").hidden = !data.unencrypted;
+  set("rows", sessions.length);
+  set("registered", data.presence.length);
+  set("capacity", data.active + " / " + data.capacity + " hardware sessions");
   set("duration", clock(data.uptime));
   set("uptime", "Up " + clock(data.uptime));
   set("cpu", data.cpu === null ? "—" : data.cpu.toFixed(1) + "%");

@@ -28,6 +28,7 @@ class Connection:
         self.traffic = traffic
         self.session_traffic: Traffic | None = None
         self.session_id: str | None = None
+        self.initial = True
         self.seen: set[str] = set()
         self.generation = 0
         self.closing = False

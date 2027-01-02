@@ -13,6 +13,7 @@ from websockets.http11 import Request, Response
 from websockets.typing import Origin
 
 from . import __version__
+from .classroom import Classroom
 from .config import Config, Endpoint
 from .protocol import BOOTSTRAP, VERSION, Fault, decode, identifier, validate_call
 from .sessions import Sessions
@@ -29,6 +30,7 @@ class Broker:
         self.cfg = cfg
         self.traffic = Traffic()
         self.sessions = Sessions(cfg, self.traffic)
+        self.classroom = Classroom(cfg)
         self.connections: set[Connection] = set()
         self.stopping = False
 
@@ -36,6 +38,9 @@ class Broker:
         now = time.monotonic() if timestamp is None else timestamp
         request_id = None
         notification = False
+        first, conn.initial = conn.initial, False
+        present = conn in self.classroom.active
+        registration = False
         try:
             if conn.closing:
                 return
@@ -45,6 +50,8 @@ class Broker:
                 return
             msg = decode(raw)
             request_id = identifier(msg)
+            method = msg.get("method")
+            registration = method == "classroom.register"
             session = self.sessions.active.get(conn.session_id) if conn.session_id else None
             if session and (reason := session.expired(now)):
                 if request_id and "method" in msg and msg.get("params", {}) == {"sessionId": session.id}:
@@ -52,7 +59,11 @@ class Broker:
                 self.sessions.close(session, reason)
                 return
             limit = session.route.limit if session else BOOTSTRAP
-            if "result" in msg or "error" in msg:
+            if not registration and ("result" in msg or "error" in msg):
+                if present:
+                    self.classroom.active.pop(conn)
+                    conn.finish()
+                    return
                 if session and conn.role == "bridge" and request_id and (client := session.online("client")):
                     session.route.reply(client, msg, raw, now, self.cfg.max_message_bytes)
                 return
@@ -66,14 +77,22 @@ class Broker:
                     conn.abort("request_id_limit")
                     return
                 conn.seen.add(request_id)
-            method = msg.get("method")
-            if isinstance(method, str) and (method.startswith("session.") or method == "bridge.hello"):
+            if registration or (
+                isinstance(method, str) and (method.startswith("session.") or method == "bridge.hello")
+            ):
                 limit = BOOTSTRAP
             if size > limit:
                 if notification:
                     conn.abort("message_size")
                     return
                 raise Fault(-32017)
+            if registration:
+                if not first:
+                    raise Fault(-32018)
+                self.classroom.register(conn, msg, now)
+                return
+            if present:
+                raise Fault(-32014)
             validate_call(msg, notification)
             if notification:
                 if session and conn.role == "bridge" and (client := session.online("client")):
@@ -113,16 +132,24 @@ class Broker:
         except Fault as fault:
             if not notification:
                 conn.reject(request_id, fault.code)
+            if present or (registration and not conn.session_id):
+                self.classroom.active.pop(conn, None)
+                conn.finish()
 
     def stats(self) -> dict[str, int]:
         sessions = self.sessions.active.values()
         paired = sum(bool(s.online("client") and s.online("bridge")) for s in sessions)
         waiting = sum("bridge" not in s.slots and s.online("client") is not None for s in sessions)
-        browsers = sum(c.role == "client" for c in self.connections)
+        registered = self.classroom.active
+        browsers = sum(c.role == "client" for c in registered)
+        ipads = len(registered) - browsers
         return dict(
             active=len(self.sessions.active),
-            browsers=browsers,
-            bridges=len(self.connections) - browsers,
+            registered_browsers=browsers,
+            registered_ipads=ipads,
+            browsers=browsers + sum(s.online("client") is not None for s in sessions),
+            bridges=ipads + sum(s.online("bridge") is not None for s in sessions),
+            sockets=len(self.connections),
             waiting=waiting,
             paired=paired,
             disconnected=len(sessions) - paired - waiting,
@@ -157,7 +184,9 @@ class Broker:
         deadline = time.monotonic() + self.cfg.timeout_seconds
         try:
             while not conn.closing:
-                timeout = None if conn.session_id else deadline - time.monotonic()
+                timeout = (
+                    None if conn.session_id or conn in self.classroom.active else deadline - time.monotonic()
+                )
                 if timeout is not None and timeout <= 0:
                     raise TimeoutError
                 async with asyncio.timeout(timeout):
@@ -179,6 +208,7 @@ class Broker:
             log.error("event=handler_failure type=%s", type(exc).__name__)
             conn.abort("internal_error")
         finally:
+            self.classroom.active.pop(conn, None)
             self.connections.remove(conn)
             self.sessions.disconnect(conn, time.monotonic())
             writer.cancel()
@@ -215,7 +245,7 @@ class Broker:
             open_timeout=self.cfg.timeout_seconds,
             close_timeout=2,
             ping_interval=20,
-            ping_timeout=self.cfg.timeout_seconds,
+            ping_timeout=min(10, self.cfg.timeout_seconds),
             max_size=self.cfg.max_message_bytes,
             max_queue=4,
         )
@@ -223,6 +253,7 @@ class Broker:
     @asynccontextmanager
     async def running(self) -> AsyncIterator[tuple[int, int]]:
         await self.cfg.check_advertisement()
+        log.info("event=classroom room=%s", self.cfg.room.key if self.cfg.room else self.cfg.classroom_status)
         if self.cfg.mode == "disabled":
             log.warning(
                 "event=unencrypted tls=disabled browser=%s bridge=%s advertised=%s "

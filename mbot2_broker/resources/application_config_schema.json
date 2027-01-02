@@ -10,6 +10,7 @@
     "count": {"type": "integer", "minimum": 1, "maximum": 4096}
   },
   "properties": {
+    "schools": {"$ref":"https://pmg-meine.github.io/mbot2_protocol/classroom/v1/school-v1.json#/$defs/profiles"},
     "endpoints": {
       "type": "object", "additionalProperties": false, "required": ["browser", "bridge"],
       "properties": {
@@ -66,6 +67,7 @@
       "type": "object", "additionalProperties": false,
       "properties": {
         "connections_per_listener": {"$ref": "#/$defs/count"},
+        "registrations_per_listener": {"$ref": "#/$defs/count"},
         "max_message_bytes": {"type": "integer", "minimum": 4096, "maximum": 1048576},
         "queue_size": {"type": "integer", "minimum": 1, "maximum": 16},
         "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 60}

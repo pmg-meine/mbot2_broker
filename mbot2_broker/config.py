@@ -7,7 +7,7 @@ import socket
 import ssl
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -15,44 +15,12 @@ from urllib.parse import urlsplit
 from cryptography import x509
 from jsonschema import Draft202012Validator
 
-from .protocol import SCHEMAS
+from .endpoints import advertised_host, check_address
+from .protocol import REGISTRY
+from .school import Room, normalized, select_room
 
 RESOURCES = Path(__file__).parent / "resources"
 SCHEMA = json.loads((RESOURCES / "application_config_schema.json").read_text())
-LAN = tuple(map(ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
-UNSUITABLE = tuple(map(ip_network, ("0.0.0.0/8", "240.0.0.0/4", "::/96")))
-
-
-def check_address(address: IPv4Address | IPv6Address, plaintext: bool) -> None:
-    if isinstance(address, IPv6Address):
-        if address.scope_id is not None:
-            raise ValueError("Scoped bridge addresses are forbidden")
-        address = address.ipv4_mapped or address
-    if (
-        address.is_loopback
-        or address.is_multicast
-        or address.is_link_local
-        or any(address in network for network in UNSUITABLE)
-    ):
-        raise ValueError("Bridge advertisement requires a reachable unicast address")
-    if plaintext and not any(address in network for network in LAN):
-        raise ValueError("Unencrypted bridge requires private IPv4 or unique local IPv6")
-
-
-def advertised_host(endpoint: str) -> str:
-    if not SCHEMAS["bridgeEndpoint"].is_valid(endpoint):
-        raise ValueError("Expected ws://host:port or wss://host:port without a path")
-    url = urlsplit(endpoint)
-    host = url.hostname
-    assert host
-    try:
-        address = ip_address(host)
-    except ValueError:
-        if len(host) > 253 or not host.split(".")[-1][0].isalpha():
-            raise ValueError("Invalid advertised hostname") from None
-    else:
-        check_address(address, url.scheme == "ws")
-    return host
 
 
 def validate_origin(origin: str) -> None:
@@ -163,6 +131,8 @@ class Config:
     mode: str
     level: str = "INFO"
     dashboard: DashboardConfig = DashboardConfig()
+    room: Room | None = None
+    classroom_status: str = "Standalone"
     max_sessions: int = 40
     reconnect_timeout_seconds: int = 60
     lifetime_seconds: int = 28800
@@ -170,6 +140,7 @@ class Config:
     token_lifetime_seconds: int = 120
     failed_attempts_per_minute: int = 120
     connections_per_listener: int = 64
+    registrations_per_listener: int = 64
     max_message_bytes: int = 262144
     queue_size: int = 16
     timeout_seconds: int = 10
@@ -195,11 +166,15 @@ class Config:
         for *_, address in answers:
             if len(address) == 4 and address[3]:
                 raise ValueError("Scoped bridge addresses are forbidden")
-            check_address(ip_address(address[0]), url.scheme == "ws")
+            check_address(ip_address(address[0]), self.room is not None or url.scheme == "ws")
+        if self.room and normalized(self.room.address) not in {
+            normalized(str(item[4][0])) for item in answers
+        }:
+            raise ValueError("School DNS no longer includes the selected room address")
 
     @classmethod
-    def parse(cls, data: dict[str, Any]) -> "Config":
-        error = next(Draft202012Validator(SCHEMA).iter_errors(data), None)
+    def parse(cls, data: dict[str, Any], room_override: str | None = None) -> "Config":
+        error = next(Draft202012Validator(SCHEMA, registry=REGISTRY).iter_errors(data), None)
         if error:
             raise ValueError(f"Invalid configuration at {error.json_path} ({error.validator})")
         browser, bridge = (data["endpoints"][key] for key in ("browser", "bridge"))
@@ -213,6 +188,14 @@ class Config:
         scheme = "ws" if mode == "disabled" else "wss"
         if urlsplit(bridge["advertised_endpoint"]).scheme != scheme:
             raise ValueError(f"{mode} mode requires an advertised {scheme}:// endpoint")
+        schools = data.get("schools", [])
+        if schools and not ip_address(bridge["host"]).is_loopback:
+            raise ValueError("Schools require an explicit loopback-only fallback bridge")
+        room = select_room(schools, mode, room_override)
+        if room:
+            host = advertised_host(room.endpoint)
+            bridge = dict(bridge, advertised_endpoint=room.endpoint)
+            bridge.update(host=room.address, port=urlsplit(room.endpoint).port)
         if mode == "proxy" and ("certificate" in tls or "private_key" in tls):
             raise ValueError("Configure bridge keys on the TLS proxy")
         if mode in ("development", "proxy") and not ip_address(bridge["host"]).is_loopback:
@@ -248,8 +231,16 @@ class Config:
             mode,
             data.get("logging", {}).get("level", "INFO"),
             dashboard=DashboardConfig.parse(data.get("dashboard", {})),
+            room=room,
+            classroom_status=(
+                room.label if room else ("Standalone · no matching room" if schools else "Standalone")
+            ),
             **options,
         )
         if config.connections_per_listener < config.max_sessions:
             raise ValueError("Provide at least one connection per session on each listener")
+        if room and config.dashboard.port == config.bridge.port:
+            dashboard_ip = normalized(config.dashboard.host)
+            if dashboard_ip.is_unspecified or dashboard_ip == normalized(room.address):
+                raise ValueError("Dashboard and selected classroom listener addresses conflict")
         return config
