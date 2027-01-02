@@ -13,15 +13,23 @@ from .broker import Broker
 from .config import RESOURCES, Config
 
 
-async def run_broker(config: Config) -> None:
+async def run_broker(config: Config, open_dashboard: bool = False) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     try:
         loop.add_signal_handler(signal.SIGTERM, stop.set)
     except NotImplementedError:  # Windows console interrupt is handled by asyncio.run
         pass
-    async with Broker(config).running():
-        await stop.wait()
+    if open_dashboard:
+        from .runtime import monitored_broker, open_link
+
+        async with monitored_broker(config) as dashboard:
+            if dashboard.monitor.dashboard_url and not await asyncio.to_thread(open_link, dashboard.link):
+                logging.getLogger(__name__).error("Could not open the default browser")
+            await stop.wait()
+    else:
+        async with Broker(config).running():
+            await stop.wait()
 
 
 class Application(SubcommandApplication):
@@ -47,9 +55,16 @@ class Application(SubcommandApplication):
         for name, help_text in (
             ("config validate", "Validate configuration and certificates"),
             ("run", "Start listeners"),
+            ("gui", "Start the desktop application and teacher dashboard"),
         ):
             command = self.add_subcommand(name, help_text, "", self.execute)
-            command.parser.set_defaults(serve=name == "run")
+            command.parser.set_defaults(serve=name != "config validate", gui=name == "gui")
+            if name == "run":
+                command.parser.add_argument(
+                    "--open-dashboard",
+                    action="store_true",
+                    help="Serve and open the teacher dashboard in the default browser",
+                )
             command.parser.add_argument(
                 "-c", "--config", default=argparse.SUPPRESS, help="Path to JSON configuration"
             )
@@ -89,7 +104,14 @@ class Application(SubcommandApplication):
             self.logm.warning(
                 "Development only. Both listeners are plaintext loopback. The pairing URL is a placeholder."
             )
-        asyncio.run(run_broker(config))
+        if args.gui:
+            try:
+                from .desktop import launch
+            except ImportError:
+                self.logm.error("Desktop mode requires Python with Tkinter support")
+                return 2
+            return launch(config)
+        asyncio.run(run_broker(config, args.open_dashboard))
         return 0
 
 

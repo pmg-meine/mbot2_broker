@@ -103,6 +103,58 @@ class Endpoint:
 
 
 @dataclass(frozen=True)
+class DashboardConfig:
+    host: str = "127.0.0.1"
+    port: int = 8767
+    advertised: str = "http://127.0.0.1:8767"
+    ssl: ssl.SSLContext | None = None
+    allow_insecure_lan: bool = False
+
+    @classmethod
+    def parse(cls, data: dict[str, Any]) -> "DashboardConfig":
+        host = data.get("host", "127.0.0.1")
+        address = ip_address(host)
+        port = int(data.get("port", 8767))
+        secure = "certificate" in data or "private_key" in data
+        scheme = "https" if secure else "http"
+        authority = Endpoint(host, port, None).authority
+        endpoint = data.get("advertised_endpoint", f"{scheme}://{authority}")
+        # Restrict the URL passed to the OS browser to a single HTTP(S) authority.
+        if not re.fullmatch(r"https?://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[1-9][0-9]*)?/?", endpoint):
+            raise ValueError("Expected a dashboard HTTP(S) origin without path or credentials")
+        url = urlsplit(endpoint)
+        if not url.hostname or url.scheme != scheme or (url.port or (443 if secure else 80)) != port:
+            raise ValueError("Dashboard URL must match listener scheme and port")
+        try:
+            target = ip_address(url.hostname)
+        except ValueError:
+            if url.hostname != "localhost" and not re.fullmatch(
+                r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*", url.hostname
+            ):
+                raise ValueError("Invalid dashboard hostname") from None
+            local = url.hostname == "localhost"
+            if not local and not secure:
+                raise ValueError("Unencrypted LAN dashboard links require a private IP address")
+        else:
+            local = target.is_loopback
+            if not local:
+                check_address(target, not secure)
+        if address.is_loopback != local:
+            raise ValueError("Dashboard advertisement and binding must have the same scope")
+        if not local and not secure:
+            if not data.get("allow_insecure_lan"):
+                raise ValueError("Remote dashboard needs HTTPS or explicit allow_insecure_lan")
+            if not address.is_unspecified:
+                check_address(address, True)
+        context = None
+        if secure:
+            if not ("certificate" in data and "private_key" in data):
+                raise ValueError("Dashboard TLS needs a certificate and private key")
+            context = certificate_context(data["certificate"], data["private_key"], url.hostname)
+        return cls(host, port, endpoint.rstrip("/"), context, data.get("allow_insecure_lan", False))
+
+
+@dataclass(frozen=True)
 class Config:
     browser: Endpoint
     bridge: Endpoint
@@ -110,6 +162,7 @@ class Config:
     advertised: str
     mode: str
     level: str = "INFO"
+    dashboard: DashboardConfig = DashboardConfig()
     max_sessions: int = 40
     reconnect_timeout_seconds: int = 60
     lifetime_seconds: int = 28800
@@ -194,6 +247,7 @@ class Config:
             bridge["advertised_endpoint"],
             mode,
             data.get("logging", {}).get("level", "INFO"),
+            dashboard=DashboardConfig.parse(data.get("dashboard", {})),
             **options,
         )
         if config.connections_per_listener < config.max_sessions:

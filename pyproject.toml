@@ -14,6 +14,8 @@ dependencies = [
   "jsonschema~=4.20.0",
   "referencing>=0.31",
   "cryptography>=42",
+  "aiohttp>=3.12,<4",
+  "psutil>=6",
 ]
 
 [project.urls]
@@ -26,7 +28,7 @@ mbot2-broker = "mbot2_broker.application:main"
 include = ["mbot2_broker", "mbot2_broker.*"]
 
 [tool.setuptools.package-data]
-mbot2_broker = ["py.typed", "resources/*", "schemas/*.json", "schemas/*/*.json"]
+mbot2_broker = ["py.typed", "resources/*", "web/*", "schemas/*.json", "schemas/*/*.json"]
 
 [tool.black]
 line-length = 110

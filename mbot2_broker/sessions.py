@@ -45,6 +45,9 @@ class Session:
     slots: dict[str, Slot]
     expires: float
     idle: float
+    number: int
+    created: float
+    traffic: Traffic = field(default_factory=Traffic)
     id: str = field(default_factory=token)
     pairing_token: str | None = None
     pairing_deadline: float = 0
@@ -108,6 +111,7 @@ class Sessions:
         self.cfg = cfg
         self.traffic = traffic
         self.active: dict[str, Session] = {}
+        self.next_number = 1
         self.creations: deque[float] = deque()
         self.failures: deque[float] = deque()
 
@@ -129,6 +133,7 @@ class Sessions:
             slot.deadline = now + self.cfg.reconnect_timeout_seconds
             conn.session_id = None
             session.reset()
+            session.traffic.last_activity = now
             session.changed(conn, "offline")
 
     def get(self, session_id: str | None, now: float) -> Session | None:
@@ -199,12 +204,17 @@ class Sessions:
                 {"client": Slot(conn, conn.seen)},
                 now + self.cfg.lifetime_seconds,
                 now + self.cfg.idle_timeout_seconds,
+                self.next_number,
+                now,
             )
+            self.next_number += 1
             self.active[session.id] = session
         else:
             session = self.authenticate(conn, method, params, now)
         session.idle = now + self.cfg.idle_timeout_seconds
         conn.session_id = session.id
+        conn.session_traffic = session.traffic
+        session.traffic.last_activity = now
         result = session.info(now)
         result["resumeToken"] = session.slots[conn.role].secret
         if method == "session.create":
@@ -233,6 +243,7 @@ class Sessions:
             raise Fault(-32014)
         elif method == "session.pairing.renew":
             result["pairing"] = session.renew(now)
+        session.traffic.last_activity = now
         conn.send(encode(id=msg["id"], result=result))
         if method == "session.close":
             self.close(session, "closed")

@@ -3,8 +3,9 @@
 One process connects browsers on a computer or terminal server to iPad bridges
 on the LAN. Each tab can create its own session, even when every student has
 the same loopback address. Each iPad manages one robot and its Bluetooth link.
-The broker has no GUI, robot driver, interpreter, database, external account
-or telemetry. A private LAN is sufficient.
+Run it headless or use the desktop controls and read-only teacher dashboard.
+There is no robot driver, interpreter, database, external account or telemetry.
+A private LAN is sufficient.
 
 [German classroom setup](docs/src/klassenraum.md) ·
 [Protocol 0.2.0](https://github.com/pmg-meine/mbot2_protocol/tree/8738cdb45cce14477510eadcfdbdf77a1c240720)
@@ -40,6 +41,93 @@ send this single WebSocket text message from the permitted page.
 
 Keep the response private. The [pairing trace](tests/fixtures/pairing.json)
 shows the subsequent requests with illustrative values.
+
+## Desktop and teacher dashboard
+
+Choose **one** command per server. Use `local.json` for a first look or your
+room configuration for a lesson.
+
+| Command | What starts |
+| --- | --- |
+| `mbot2-broker gui --config room.json` | Desktop controls, student listeners and teacher dashboard |
+| `mbot2-broker run --config room.json` | Headless student listeners only, suitable for services |
+| `mbot2-broker run --open-dashboard --config room.json` | Student listeners and dashboard, opened in your default browser without Tk |
+
+The package installs aiohttp and psutil. Only `gui` needs a graphical desktop
+and Python with Tkinter. Check with `python -m tkinter` using the interpreter
+behind pipx. On Windows include Tcl/Tk in the Python installation. On Linux
+install the matching Tk package (Debian/Ubuntu `python3-tk`, Arch `tk`) and
+launch from the teacher's desktop terminal. On Windows Terminal Server run
+one instance in the teacher's protected interactive session. Keep that session
+signed in throughout the lesson. Stop any WinSW or systemd instance first.
+The GUI starts its own broker and cannot attach to a running service.
+
+![Desktop with a running broker and nine sessions](docs/screenshots/desktop.png)
+
+**Open dashboard** opens an authenticated page in the default browser.
+**Copy dashboard link** puts the complete link on the clipboard. All page
+assets ship locally. A modern browser with JavaScript and tab storage works
+offline. The default `http://127.0.0.1:8767` works only on the broker host.
+The bare address contains no credential and grants no access by itself.
+
+The broker generates a fresh 256-bit secret in memory at startup. The page
+removes the `#token=…` fragment from browser history, authenticates the live
+stream with an Authorization header and keeps the token in `sessionStorage`
+for reloads. Up to 64 viewers can use the same link. Anyone with the link
+can view **all sessions**. Share privately, protect the teacher's desktop and
+browser profile, and avoid shared clipboard history, synchronization and
+remote clipboard redirection. Keep links out of logs, tickets and screenshots.
+
+Use **Regenerate secret** on the desktop to revoke all links and disconnect
+viewers. Connected pages clear their data and request a new link. Student
+connections, pairing and robot traffic continue. The web page has no controls
+for the broker. **Stop broker** and closing the window ask for confirmation
+when sessions are active. **Start broker** starts fresh with a new secret.
+
+![Live session list and selected session details](docs/screenshots/dashboard.png)
+
+Select a row to inspect connection state, age, last activity and traffic.
+Display numbers stay with a session through reconnection. Ended sessions
+disappear and their numbers remain unused until restart. Neither interface
+shows real session IDs, pairing or resume credentials, programs or console
+output. Both sample about once a second. CPU and resident memory cover the
+broker process. Inbound rates count accepted application payloads for routing,
+outbound rates count successful sends (1 KB = 1,000 UTF-8 bytes). Totals
+count forwarded bytes and messages once, excluding session control, protocol
+framing and dashboard traffic.
+
+### Sharing the dashboard on the LAN
+
+The optional top-level `dashboard` object defaults to
+`{"host":"127.0.0.1","port":8767}`. Its security settings are independent of
+the student WebSocket settings. To share with another computer or tablet,
+add or replace this section in the room file, then validate and restart.
+
+~~~json
+{
+  "dashboard": {
+    "host": "192.168.1.23",
+    "port": 8767,
+    "advertised_endpoint": "https://teacher.school.example:8767",
+    "certificate": "/etc/mbot2/teacher-chain.pem",
+    "private_key": "/etc/mbot2/teacher-key.pem"
+  }
+}
+~~~
+
+Bind a numeric address, preferably the teacher network interface. Links use
+the advertised origin, which must be reachable from the teacher's desktop and
+each viewer, match the listener's scheme and port, and have no path, query or
+fragment. Wildcard binds require a specific advertisement. Use PEM files as
+described under Certificates, an exact advertised DNS or IP SAN, and a CA
+trusted on every viewer. Allow inbound TCP 8767 only from authorized teacher
+devices on the private network. Keep the port closed for local use.
+
+**Unencrypted LAN access exposes the bearer secret and monitoring data to
+interception and tampering.** Only on a trusted isolated network, omit both
+PEM fields and explicitly use e.g.
+`"dashboard": {"host":"192.168.1.23","port":8767,"allow_insecure_lan":true}`.
+The resulting link uses HTTP on that private IP. There is no automatic fallback.
 
 ## Browser and iPad without certificates
 
@@ -92,7 +180,11 @@ flowchart LR
       C[Browser B] -->|loopback WS or WSS| B
       B[Browser listener] --> S[In-memory sessions]
       S --> D[Bridge listener]
+      S --> M[Monitoring snapshots]
+      M --> T[Tk desktop]
+      M --> W[Dashboard server]
     end
+    W -->|Authenticated stream| V[Teacher browsers]
     D <-->|LAN WS or WSS| E[iPad A]
     D <-->|LAN WS or WSS| F[iPad B]
     E <-->|BLE| G[Robot A]
@@ -107,6 +199,11 @@ writer. `protocol.py` validates JSON and selects offline schema validators.
 `sessions.py` performs synchronous state transitions on the event loop so
 two simultaneous joins cannot consume one token. `routing.py` tracks only
 the current pair's pending calls, negotiated limits and capabilities.
+`runtime.py` starts optional monitoring alongside the broker. `monitoring.py`
+samples process resources off the event loop and copies only summary fields.
+`desktop.py` exchanges snapshots and commands with the asyncio worker via
+thread-safe queues. `dashboard.py` streams snapshots to independent viewers
+with bounded write times. Student routing never waits for a viewer.
 
 ## Pairing and recovery
 
@@ -141,7 +238,7 @@ sequenceDiagram
    entry show its exact endpoint, session ID, single-use token and remaining
    validity. The iPad reconstructs the same object with `type` set to
    `mbot2-pairing` and `version` set to 1. The broker measures expiry from
-   issuance. Never put secrets in a URL or display a resume token.
+   issuance. Never put pairing or resume secrets in a URL or display a resume token.
 2. `session.pairing.renew` replaces outstanding credentials while the bridge
    slot is empty. Clear old displays on renewal, join and expiry. The bridge
    submits the token once. The broker advertises version, message size,
@@ -179,6 +276,7 @@ See the [configuration schema](mbot2_broker/resources/application_config_schema.
 | `endpoints.browser` | Required `127.0.0.1`, `::1` or `localhost`, port and exact `allowed_origins` list |
 | `endpoints.bridge` | Required bind host, port and independent `advertised_endpoint` |
 | `tls.mode` | Required `direct`, `proxy`, trusted LAN `disabled` or loopback `development` |
+| `dashboard` | Optional [teacher listener](#sharing-the-dashboard-on-the-lan), loopback port 8767 by default |
 | `pairing.token_lifetime_seconds` | 120, maximum 120 |
 | `pairing.failed_attempts_per_minute` | 120 failed joins and resumes across the broker, five per socket |
 | `sessions.max_sessions` | 40, creation capped at twice capacity per minute |
@@ -292,13 +390,15 @@ Structured stderr events include startup settings, connection and session
 transitions, numeric RPC errors and resource failures. Every minute INFO
 reports active sockets, waiting, paired and disconnected sessions, transferred
 messages and bytes, and failed credentials. Limit access to the console,
-journal and service logs. No diagnostic network endpoint is exposed. Source,
+journal and service logs. Plain `run` exposes no monitoring endpoint. Source,
 console output, credentials and message bodies are never written by the
 broker. Keep transport tracing disabled in proxies and custom logging setups.
 
 | Symptom | Check |
 | --- | --- |
 | Startup failure | Run `config validate` as the service identity. Check PEM permissions, SANs, time and occupied ports |
+| Dashboard unavailable | Check its bind address and port. Student listeners continue on dashboard bind failure. Restart between lessons |
+| Dashboard disconnected or revoked | Reload after network loss. After revocation or restart obtain a fresh link from the teacher desktop |
 | Browser rejected | Match Origin exactly and connect to the configured IP and port. Check certificate trust and browser local network permissions |
 | iPad cannot connect | Verify LAN address, trust, subnet firewall and proxy upgrade. A development server has no LAN listener |
 | -32012 or -32014 | Renew expired pairing or use the correct role's latest resume token |
@@ -325,8 +425,17 @@ On Windows activate with `.venv\Scripts\Activate.ps1`. Tox also provides
 `py311` through `py314`. Tests need no hardware or network beyond loopback.
 They replay broker and application traces, exercise TLS, disconnect and
 resume both roles, and use 40 simultaneous same-IP sessions with colliding
-IDs and a deliberately stalled writer. Verify actual iPad trust, Wi-Fi,
+IDs and a deliberately stalled writer. Dashboard tests exercise authenticated
+HTTP streams, HTTPS, revocation during student traffic and clean shutdown
+without requiring a display. Verify actual iPad trust, Wi-Fi,
 browser permissions, service startup and BLE behavior on target systems.
+
+For the optional desktop test use a graphical session or a virtual display
+with Tk. In the development environment run `python -m pip install playwright`,
+`python -m playwright install chromium`, then `MBOT2_TEST_DESKTOP=1 pytest -q`
+(in PowerShell set `$env:MBOT2_TEST_DESKTOP = "1"` first). This drives Tk and
+two Chromium viewers on loopback. It substitutes the OS browser launcher,
+clipboard and confirmation dialogs so it can run unattended.
 
 The shared [schemas](mbot2_broker/schemas) and [conformance fixtures](tests/fixtures)
 are vendored from `pmg-meine/mbot2_protocol` commit

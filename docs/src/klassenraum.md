@@ -54,3 +54,43 @@ oder ändern. In gemeinsam genutzten oder unsicheren Netzen WSS verwenden.
 
 Die Standardkonfiguration bleibt auf Loopback beschränkt. Es gibt keinen
 automatischen Wechsel von WSS auf WS.
+
+## Desktop und Unterrichtsübersicht
+
+Für den Unterricht den Dienst vorher beenden. Im geschützten Benutzerkonto
+der Lehrkraft einmal pro Raum `mbot2-broker gui --config config.json`
+starten und angemeldet bleiben. Die Anwendung startet den Broker selbst.
+Unter Windows die Python-Komponente Tcl/Tk, unter Linux z. B. `python3-tk`
+oder bei Arch `tk` installieren. Mit `python -m tkinter` prüfen.
+Der normale Dienst mit `run` benötigt keine grafische Oberfläche und öffnet
+keinen Webzugang zur Übersicht.
+
+**Open dashboard** öffnet die schreibgeschützte Übersicht im Browser.
+Eine Zeile auswählen, um Verbindungen und Datenverkehr zu prüfen.
+**Copy dashboard link** kopiert den geheimen Zugangslink. Nur vertraulich
+weitergeben und die Zwischenablage vor anderen Benutzern schützen.
+Der Browser entfernt das Fragment aus der Adresszeile und speichert den
+Schlüssel für diesen Tab. **Regenerate secret** sperrt sofort alle alten
+Links und trennt die Zuschauer. Schülersitzungen laufen weiter. Ein
+Neustart beendet dagegen alle Sitzungen und erzeugt einen neuen Schlüssel.
+
+Standardmäßig ist die Übersicht nur lokal über `127.0.0.1:8767` erreichbar.
+Für weitere Geräte im Lehrer-Netz im Hauptobjekt der JSON-Datei ergänzen
+und Beispielwerte ersetzen.
+
+```json
+"dashboard": {
+  "host": "192.168.1.23",
+  "port": 8767,
+  "advertised_endpoint": "https://lehrkraft.schule.example:8767",
+  "certificate": "C:/ProgramData/mBot2/dashboard.pem",
+  "private_key": "C:/ProgramData/mBot2/dashboard-key.pem"
+}
+```
+
+Den Namen im Zertifikat und DNS prüfen. Nur autorisierten Geräten TCP 8767
+freigeben. Die Einstellung ist unabhängig von der TLS-Konfiguration der
+iPads. HTTP ohne Zertifikate nur in einem isolierten, vertrauenswürdigen
+LAN mit privater IP und ausdrücklich gesetztem `"allow_insecure_lan": true`
+verwenden. Dabei lassen sich Schlüssel und Sitzungsdaten mitlesen oder
+verändern.

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teacher dashboard · mBot2 Broker</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script defer src="/dashboard.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="computer" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+    <symbol id="tablet" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2.5"/><path d="M11 18.5h2"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M1 12Q12 -3 23 12Q12 27 1 12Z"/><circle cx="12" cy="12" r="3.5"/></symbol>
+    <symbol id="network" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></symbol>
+
+  </svg>
+  <header><div class="wrap bar">
+    <span class="mark" aria-hidden="true"></span>
+    <strong>mBot2 Broker</strong><span class="subtitle">Teacher dashboard</span>
+    <div id="live" hidden><span id="status"></span> <span id="uptime"></span></div>
+  </div></header>
+  <section id="gate" role="status"><h1>Connecting…</h1><p></p></section>
+  <main class="wrap" hidden>
+    <div class="heading">
+      <h1>Classroom overview</h1>
+      <details>
+        <summary><svg><use href="#network"/></svg>Endpoints</summary>
+        <dl class="card">
+          <dt>Browser</dt><dd id="browser_url"></dd>
+          <dt>iPad bridge</dt><dd id="bridge_url"></dd>
+          <dt>Advertised bridge</dt><dd id="advertised_url"></dd>
+          <dt>Dashboard</dt><dd id="dashboard_url"></dd>
+        </dl>
+      </details>
+    </div>
+    <section class="overview">
+      <article class="card"><h2>Connections</h2>
+        <div class="devices">
+          <div><svg><use href="#computer"/></svg><b id="browsers"></b>Browsers</div>
+          <div><svg><use href="#tablet"/></svg><b id="bridges"></b>iPad bridges</div>
+          <div><svg><use href="#eye"/></svg><b id="viewers"></b>Viewers</div>
+        </div>
+      </article>
+      <article class="card">
+        <h2>Application traffic</h2>
+        <div class="traffic">
+          <div><span class="in">Incoming</span><b id="rx"></b> KB/s</div>
+          <div><span class="out">Outgoing</span><b id="tx"></b> KB/s</div>
+          <svg id="trend" viewBox="0 0 170 54" preserveAspectRatio="none" aria-label="Recent traffic">
+            <path d="M0 10h170M0 30h170M0 50h170" stroke="#e1e8f0"/>
+            <polyline id="rxline" stroke="#087e73"/><polyline id="txline" stroke="#486ad9" stroke-dasharray="4 4"/>
+          </svg>
+        </div>
+        <div class="totals"><span><strong id="bytes"></strong> transferred</span><span><strong id="messages"></strong> messages</span></div>
+      </article>
+      <article class="card process">
+        <h2>Broker process</h2>
+        <div><span>CPU</span><strong id="cpu"></strong></div>
+        <div><span>Memory</span><strong id="memory"></strong></div>
+        <div><span>Uptime</span><strong id="duration"></strong></div>
+      </article>
+    </section>
+    <section class="workspace">
+      <article class="card roster">
+        <div class="title"><h2>Sessions <span id="active"></span></h2><span id="capacity"></span></div>
+        <nav aria-label="Filter sessions">
+          <button data-filter="all" aria-pressed="true">All</button>
+          <button data-filter="paired">Paired <span id="paired"></span></button>
+          <button data-filter="waiting">Waiting <span id="waiting"></span></button>
+          <button data-filter="reconnecting">Reconnecting <span id="disconnected"></span></button>
+        </nav>
+        <div class="scroll"><table>
+          <thead><tr><th>Session</th><th>Status</th><th>Browser</th><th>iPad</th><th>Age</th><th>Last active</th><th>Messages</th><th>Data</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <p id="empty">No sessions yet</p>
+      </article>
+      <aside class="card" id="detail">
+        <div class="kicker">Session details</div>
+        <p id="hint">Select a session to inspect its connections and traffic.</p>
+        <section id="selected" hidden>
+          <div class="title"><h2 id="name"></h2><span id="badge"></span></div>
+          <div class="link">
+            <div><svg><use href="#computer"/></svg>Browser<strong id="browser"></strong></div>
+            <div class="path"><span id="linkIcon"></span></div>
+            <div><svg><use href="#tablet"/></svg>iPad bridge<strong id="bridge"></strong></div>
+          </div>
+          <dl>
+            <dt>Session age</dt><dd id="age"></dd>
+            <dt>Last activity</dt><dd id="inactive"></dd>
+            <dt>Messages</dt><dd id="count"></dd>
+            <dt>Incoming data</dt><dd id="received"></dd>
+            <dt>Transferred</dt><dd id="sent"></dd>
+          </dl>
+        </section>
+      </aside>
+    </section>
+    <footer><span id="version"></span><span id="protocol"></span><span>Read-only dashboard</span></footer>
+  </main>
+</body>
+</html>

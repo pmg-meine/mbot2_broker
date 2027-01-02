@@ -29,6 +29,15 @@
         }
       }
     },
+    "dashboard": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "host": {"$ref": "#/$defs/text"}, "port": {"$ref": "#/$defs/port"},
+        "advertised_endpoint": {"$ref": "#/$defs/text"},
+        "allow_insecure_lan": {"type": "boolean"},
+        "certificate": {"$ref": "#/$defs/text"}, "private_key": {"$ref": "#/$defs/text"}
+      }
+    },
     "tls": {
       "type": "object", "additionalProperties": false, "required": ["mode"],
       "properties": {

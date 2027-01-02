@@ -1,4 +1,4 @@
 include pytest.ini tox.ini requirements.txt
 recursive-include tests *.py *.json
 recursive-include examples *.json *.service *.xml *.conf
-recursive-include docs *.md *.rst *.py
+recursive-include docs *.md *.rst *.py *.png

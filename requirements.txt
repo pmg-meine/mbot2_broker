@@ -5,3 +5,4 @@ mypy>=1.13
 build>=1
 sphinx>=7
 myst-parser>=3
+types-psutil>=6

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 
 from websockets.asyncio.server import ServerConnection
@@ -16,6 +17,8 @@ class Traffic:
     messages: int = 0
     bytes: int = 0
     failures: int = 0
+    received: int = 0
+    last_activity: float = 0
 
 
 class Connection:
@@ -23,6 +26,7 @@ class Connection:
         self.socket = socket
         self.role = role
         self.traffic = traffic
+        self.session_traffic: Traffic | None = None
         self.session_id: str | None = None
         self.seen: set[str] = set()
         self.generation = 0
@@ -50,6 +54,12 @@ class Connection:
     def send(self, raw: str, *, routed: bool = False) -> None:
         if self.closing:
             return
+        if routed:
+            assert self.session_traffic
+            size = len(raw.encode())
+            self.session_traffic.last_activity = time.monotonic()
+            self.session_traffic.received += size
+            self.traffic.received += size
         if self.outbox.qsize() >= self.capacity:
             self.abort("queue_full")
             return
@@ -80,8 +90,11 @@ class Connection:
                 async with asyncio.timeout(timeout):
                     await self.socket.send(raw)
                 if generation is not None:
-                    self.traffic.messages += 1
-                    self.traffic.bytes += len(raw.encode())
+                    assert self.session_traffic
+                    size = len(raw.encode())
+                    for counters in (self.traffic, self.session_traffic):
+                        counters.messages += 1
+                        counters.bytes += size
                 del raw, item
             await self.socket.close()
         except TimeoutError:

@@ -3,6 +3,7 @@
     "browser": {"host": "127.0.0.1", "port": 8765, "allowed_origins": ["http://localhost:8000"]},
     "bridge": {"host": "127.0.0.1", "port": 8766, "advertised_endpoint": "wss://192.0.2.1:8766"}
   },
+  "dashboard": {"host": "127.0.0.1", "port": 8767},
   "tls": {"mode": "development"},
   "pairing": {"token_lifetime_seconds": 120, "failed_attempts_per_minute": 120},
   "sessions": {"max_sessions": 40, "reconnect_timeout_seconds": 60, "idle_timeout_seconds": 3600, "lifetime_seconds": 28800},

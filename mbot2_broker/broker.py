@@ -120,6 +120,7 @@ class Broker:
         waiting = sum("bridge" not in s.slots and s.online("client") is not None for s in sessions)
         browsers = sum(c.role == "client" for c in self.connections)
         return dict(
+            active=len(self.sessions.active),
             browsers=browsers,
             bridges=len(self.connections) - browsers,
             waiting=waiting,
@@ -127,6 +128,7 @@ class Broker:
             disconnected=len(sessions) - paired - waiting,
             messages=self.traffic.messages,
             bytes=self.traffic.bytes,
+            received=self.traffic.received,
             failed_pairing=self.traffic.failures,
         )
 
